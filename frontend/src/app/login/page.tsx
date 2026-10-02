@@ -1,16 +1,44 @@
 "use client";
 import Link from "next/link";
+<<<<<<< Updated upstream
 
 export default function LoginPage() {
   return (
     
+=======
+import { createClient } from "@/lib/supabase/client";
+
+export default function LoginPage() {
+  const supabase = createClient();
+
+  const handleGoogleLogin = async () => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+      },
+    });
+
+    if (error) {
+      console.error("Google login error:", error);
+      alert(error.message);
+    }
+  };
+  return (
+
+
+>>>>>>> Stashed changes
     <div className="min-h-screen bg-black flex flex-col justify-center pt-32 pb-12 sm:px-6 lg:px-8 relative overflow-hidden">
-      
+
       {/* Background Glow */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-green-500/10 blur-[150px] rounded-full pointer-events-none"></div>
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10 text-center">
+<<<<<<< Updated upstream
         
+=======
+
+>>>>>>> Stashed changes
         <Link href="/" className="inline-flex items-center gap-2 text-3xl font-bold tracking-tighter mb-6">
           <img src="/logo.png" alt="PakCut Logo" className="h-10 w-auto" />
           <span className="text-white">Pak<span className="text-green-500">Cut</span></span>
@@ -23,7 +51,11 @@ export default function LoginPage() {
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-10">
         <div className="bg-neutral-950 py-8 px-4 shadow sm:rounded-2xl sm:px-10 border border-neutral-800">
           <form className="space-y-6" onSubmit={(e) => e.preventDefault()}>
+<<<<<<< Updated upstream
             
+=======
+
+>>>>>>> Stashed changes
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-300">
                 Email Address
@@ -101,7 +133,11 @@ export default function LoginPage() {
             </div>
 
             <div className="mt-6">
-              <button className="w-full flex justify-center items-center gap-3 py-3 px-4 border border-neutral-700 rounded-lg shadow-sm text-sm font-medium text-white bg-neutral-900 hover:bg-neutral-800 transition">
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                className="w-full flex justify-center items-center gap-3 py-3 px-4 border border-neutral-700 rounded-lg shadow-sm text-sm font-medium text-white bg-neutral-900 hover:bg-neutral-800 transition"
+              >
                 <svg className="h-5 w-5" viewBox="0 0 24 24">
                   <path
                     d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
