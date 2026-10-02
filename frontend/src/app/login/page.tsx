@@ -1,16 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
-  const router = useRouter();
-
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    router.push("/dashboard");
-  };
-
   return (
+    
     <div className="min-h-screen bg-black flex flex-col justify-center pt-32 pb-12 sm:px-6 lg:px-8 relative overflow-hidden">
       
       {/* Background Glow */}
@@ -18,11 +11,10 @@ export default function LoginPage() {
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10 text-center">
         
-        {/* Logo without link */}
-        <div className="inline-flex items-center gap-2 text-3xl font-bold tracking-tighter mb-6">
+        <Link href="/" className="inline-flex items-center gap-2 text-3xl font-bold tracking-tighter mb-6">
           <img src="/logo.png" alt="PakCut Logo" className="h-10 w-auto" />
           <span className="text-white">Pak<span className="text-green-500">Cut</span></span>
-        </div>
+        </Link>
         <h2 className="text-center text-3xl font-extrabold text-white">
           Welcome back
         </h2>
@@ -30,7 +22,7 @@ export default function LoginPage() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-10">
         <div className="bg-neutral-950 py-8 px-4 shadow sm:rounded-2xl sm:px-10 border border-neutral-800">
-          <form className="space-y-6" onSubmit={handleLogin}>
+          <form className="space-y-6" onSubmit={(e) => e.preventDefault()}>
             
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-300">
