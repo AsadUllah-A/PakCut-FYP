@@ -1,10 +1,86 @@
 "use client";
+
 import Link from "next/link";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 
 export default function RegisterPage() {
+  const supabase = createClient();
+  const router = useRouter();
+
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    setLoading(true);
+    setError("");
+
+    // Frontend password validation
+    const passwordRegex =
+      /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=[\]{};':"\\|<>?,./`~]).{8,}$/;
+
+    if (!passwordRegex.test(password)) {
+      setError(
+        "Password must include at least 1 lowercase letter, 1 uppercase letter, 1 number, and 1 special character (e.g. !@#$%^&*)."
+      );
+      setLoading(false);
+      return;
+    }
+
+    const { error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          full_name: fullName,
+        },
+      },
+    });
+
+    if (error) {
+      if (error.message.toLowerCase().includes("password")) {
+        setError(
+          "Password must include at least 1 lowercase letter, 1 uppercase letter, 1 number, and 1 special character (e.g. !@#$%^&*)."
+        );
+      } else {
+        setError(error.message);
+      }
+
+      setLoading(false);
+      return;
+    }
+
+    setLoading(false);
+    router.push("/login");
+  };
+
+  const handleGoogleRegister = async () => {
+    setGoogleLoading(true);
+    setError("");
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+      },
+    });
+
+    if (error) {
+      setError(error.message);
+      setGoogleLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-black flex flex-col justify-center pt-32 pb-12 sm:px-6 lg:px-8 relative overflow-hidden">
-      
+
       {/* Background Glow */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-green-500/10 blur-[150px] rounded-full pointer-events-none"></div>
 
@@ -12,8 +88,11 @@ export default function RegisterPage() {
         {/* Logo */}
         <Link href="/" className="inline-flex items-center gap-2 text-3xl font-bold tracking-tighter mb-6">
           <img src="/logo.png" alt="PakCut Logo" className="h-10 w-auto" />
-          <span className="text-white">Pak<span className="text-green-500">Cut</span></span>
+          <span className="text-white">
+            Pak<span className="text-green-500">Cut</span>
+          </span>
         </Link>
+
         <h2 className="text-center text-3xl font-extrabold text-white">
           Create your account
         </h2>
@@ -21,18 +100,25 @@ export default function RegisterPage() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-10">
         <div className="bg-neutral-950 py-8 px-4 shadow sm:rounded-2xl sm:px-10 border border-neutral-800">
-          <form className="space-y-6" onSubmit={(e) => e.preventDefault()}>
-            
+
+          <form className="space-y-6" onSubmit={handleRegister}>
+
             <div>
-              <label htmlFor="name" className="block text-sm font-medium text-gray-300">
+              <label
+                htmlFor="name"
+                className="block text-sm font-medium text-gray-300"
+              >
                 Full Name
               </label>
+
               <div className="mt-1">
                 <input
                   id="name"
                   name="name"
                   type="text"
                   required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
                   className="appearance-none block w-full px-4 py-3 border border-neutral-700 rounded-lg bg-neutral-900 text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-green-500 focus:border-green-500 sm:text-sm transition"
                   placeholder="Enter Your Full Name"
                 />
@@ -40,9 +126,13 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-300">
+              <label
+                htmlFor="email"
+                className="block text-sm font-medium text-gray-300"
+              >
                 Email Address
               </label>
+
               <div className="mt-1">
                 <input
                   id="email"
@@ -50,6 +140,8 @@ export default function RegisterPage() {
                   type="email"
                   autoComplete="email"
                   required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   className="appearance-none block w-full px-4 py-3 border border-neutral-700 rounded-lg bg-neutral-900 text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-green-500 focus:border-green-500 sm:text-sm transition"
                   placeholder="Enter Your Email Address"
                 />
@@ -57,9 +149,13 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-300">
+              <label
+                htmlFor="password"
+                className="block text-sm font-medium text-gray-300"
+              >
                 Password
               </label>
+
               <div className="mt-1">
                 <input
                   id="password"
@@ -67,20 +163,32 @@ export default function RegisterPage() {
                   type="password"
                   autoComplete="new-password"
                   required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  title="Password must include at least 1 lowercase letter, 1 uppercase letter, 1 number, and 1 special character (e.g. !@#$%^&*)."
                   className="appearance-none block w-full px-4 py-3 border border-neutral-700 rounded-lg bg-neutral-900 text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-green-500 focus:border-green-500 sm:text-sm transition"
                   placeholder="Enter Your Password"
                 />
               </div>
             </div>
 
+            {error && (
+              <p className="text-sm text-red-400">
+                {error}
+              </p>
+            )}
+
             <div>
               <button
                 type="submit"
-                className="w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-sm text-sm font-bold text-black bg-green-500 hover:bg-green-400 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition focus:ring-offset-black"
+                disabled={loading}
+                className="w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-sm text-sm font-bold text-black bg-green-500 hover:bg-green-400 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition focus:ring-offset-black disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Register
+                {loading ? "Creating Account..." : "Register"}
               </button>
             </div>
+
           </form>
 
           <div className="mt-6">
@@ -88,6 +196,7 @@ export default function RegisterPage() {
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-neutral-800" />
               </div>
+
               <div className="relative flex justify-center text-sm">
                 <span className="px-2 bg-neutral-950 text-gray-400">
                   Or
@@ -96,7 +205,12 @@ export default function RegisterPage() {
             </div>
 
             <div className="mt-6">
-              <button className="w-full flex justify-center items-center gap-3 py-3 px-4 border border-neutral-700 rounded-lg shadow-sm text-sm font-medium text-white bg-neutral-900 hover:bg-neutral-800 transition">
+              <button
+                type="button"
+                onClick={handleGoogleRegister}
+                disabled={googleLoading}
+                className="w-full flex justify-center items-center gap-3 py-3 px-4 border border-neutral-700 rounded-lg shadow-sm text-sm font-medium text-white bg-neutral-900 hover:bg-neutral-800 transition disabled:opacity-50 disabled:cursor-not-allowed"
+              >
                 <svg className="h-5 w-5" viewBox="0 0 24 24">
                   <path
                     d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -115,17 +229,22 @@ export default function RegisterPage() {
                     fill="#EA4335"
                   />
                 </svg>
-                Continue with Google
+
+                {googleLoading ? "Connecting..." : "Continue with Google"}
               </button>
             </div>
 
             {/* Account login link moved to the bottom */}
             <p className="mt-8 text-center text-sm text-gray-400">
               Already have an account?{" "}
-              <Link href="/login" className="font-medium text-green-500 hover:text-green-400 transition">
+              <Link
+                href="/login"
+                className="font-medium text-green-500 hover:text-green-400 transition"
+              >
                 Login
               </Link>
             </p>
+
           </div>
         </div>
       </div>
