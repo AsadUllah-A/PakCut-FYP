@@ -1,20 +1,47 @@
 "use client";
+
 import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 
 export default function DashboardPage() {
+  const router = useRouter();
+  const supabase = createClient();
+  const [email, setEmail] = useState("");
+
+  // Backend Auth Logic
+  useEffect(() => {
+    const getUser = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        router.push("/login");
+        return;
+      }
+      setEmail(user.email || "");
+    };
+    getUser();
+  }, [router, supabase]);
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    router.push("/login");
+  };
+
+  // User ka naam email se nikalne ke liye
+  const displayName = email ? email.split('@')[0].toUpperCase() : 'USER';
+
   return (
     <div className="fixed inset-0 z-50 flex h-screen bg-black text-white font-sans overflow-hidden">
       
       {/* Sidebar */}
       <aside className="w-64 border-r border-neutral-900 bg-black hidden md:flex flex-col justify-between">
          <div>
-            {/* Logo - Updated to <a> tag for forced refresh on dashboard */}
             <a href="/dashboard" className="p-6 flex items-center gap-2 text-2xl font-bold tracking-tighter border-b border-neutral-900 hover:opacity-80 transition-opacity">
               <img src="/logo.png" alt="PakCut Logo" className="h-8 w-auto" />
               <span>Pak<span className="text-green-500">Cut</span></span>
             </a>
 
-            {/* Workspace Navigation */}
             <div className="px-4 py-8">
               <p className="text-xs font-semibold text-gray-500 tracking-widest mb-4 px-2">WORKSPACE</p>
               <nav className="space-y-1">
@@ -24,7 +51,6 @@ export default function DashboardPage() {
                   </svg>
                   <span className="text-sm font-medium">Dashboard</span>
                 </Link>
-                {/* Recent Projects Link */}
                 <Link href="/recent-projects" className="flex items-center gap-3 px-3 py-2.5 text-gray-400 hover:text-white hover:bg-neutral-900 rounded-lg transition-colors">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -36,7 +62,6 @@ export default function DashboardPage() {
          </div>
 
          <div>
-            {/* Support Navigation - Direct to Email */}
             <div className="px-4 py-4">
               <p className="text-xs font-semibold text-gray-500 tracking-widest mb-3 px-2">SUPPORT</p>
               <a href="mailto:support.pakcut@gmail.com" className="flex items-center gap-3 px-3 py-2 text-gray-400 hover:text-white hover:bg-neutral-900 rounded-lg transition-colors">
@@ -45,20 +70,25 @@ export default function DashboardPage() {
                 </svg>
                 <span className="text-sm font-medium">Contact support</span>
               </a>
+              {/* Logout Button */}
+              <button onClick={handleLogout} className="w-full mt-1 flex items-center gap-3 px-3 py-2 text-red-400 hover:text-red-300 hover:bg-neutral-900 rounded-lg transition-colors text-left">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                </svg>
+                <span className="text-sm font-medium">Logout</span>
+              </button>
             </div>
 
-            {/* User Profile */}
             <div className="p-4 border-t border-neutral-900">
               <Link href="/profile" className="flex items-center gap-3 px-3 py-3 bg-neutral-950 rounded-lg border border-neutral-900 cursor-pointer hover:border-green-500/50 transition-colors group">
                 <div className="w-8 h-8 rounded-md bg-neutral-800 flex items-center justify-center text-sm font-bold text-white group-hover:text-green-500 transition-colors">
-                  A
+                  {email ? email.charAt(0).toUpperCase() : 'U'}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-green-500 truncate group-hover:text-green-400 transition-colors">ASAD ULLAH</p>
+                  <p className="text-sm font-semibold text-green-500 truncate group-hover:text-green-400 transition-colors">
+                    {displayName}
+                  </p>
                 </div>
-                <svg className="w-4 h-4 text-gray-500 group-hover:text-green-500 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7-7" />
-                </svg>
               </Link>
             </div>
          </div>
@@ -68,13 +98,12 @@ export default function DashboardPage() {
       <main className="flex-1 flex flex-col overflow-y-auto bg-black relative">
          <div className="p-8 md:p-12 max-w-5xl mx-auto w-full space-y-8 mt-4 relative z-10">
             
-            {/* Welcome Box */}
             <div className="bg-neutral-950 border border-neutral-900 rounded-2xl p-8 relative overflow-hidden shadow-sm">
               <div className="absolute top-0 right-0 w-64 h-64 bg-green-500/10 blur-[100px] rounded-full pointer-events-none"></div>
               
               <div className="relative z-10">
                 <h1 className="text-3xl font-bold text-white mb-2">
-                  Welcome back, <span className="text-green-500">ASAD ULLAH</span>
+                  Welcome back, <span className="text-green-500">{displayName}</span>
                 </h1>
                 <p className="text-gray-400 text-sm md:text-base">
                   Upload a video to generate Roman Urdu captions, apply AI-assisted editing, refine the styling, and export.
@@ -82,7 +111,6 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Create a new project / Upload Box */}
             <div className="border border-neutral-900 bg-neutral-950 rounded-2xl p-8">
               <h2 className="text-xl font-bold text-white mb-2">Create a new project</h2>
               <p className="text-gray-400 text-sm mb-6">Upload your video to start generating and styling subtitles.</p>
