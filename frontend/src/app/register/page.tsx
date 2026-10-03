@@ -18,7 +18,6 @@ export default function RegisterPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-
     setLoading(true);
     setError("");
 
@@ -52,7 +51,6 @@ export default function RegisterPage() {
       } else {
         setError(error.message);
       }
-
       setLoading(false);
       return;
     }
@@ -80,19 +78,15 @@ export default function RegisterPage() {
 
   return (
     <div className="min-h-screen bg-black flex flex-col justify-center pt-32 pb-12 sm:px-6 lg:px-8 relative overflow-hidden">
-
       {/* Background Glow */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-green-500/10 blur-[150px] rounded-full pointer-events-none"></div>
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10 text-center">
-        {/* Logo */}
-        <Link href="/" className="inline-flex items-center gap-2 text-3xl font-bold tracking-tighter mb-6">
+        {/* Logo without link */}
+        <div className="inline-flex items-center gap-2 text-3xl font-bold tracking-tighter mb-6">
           <img src="/logo.png" alt="PakCut Logo" className="h-10 w-auto" />
-          <span className="text-white">
-            Pak<span className="text-green-500">Cut</span>
-          </span>
-        </Link>
-
+          <span className="text-white">Pak<span className="text-green-500">Cut</span></span>
+        </div>
         <h2 className="text-center text-3xl font-extrabold text-white">
           Create your account
         </h2>
@@ -100,17 +94,11 @@ export default function RegisterPage() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-10">
         <div className="bg-neutral-950 py-8 px-4 shadow sm:rounded-2xl sm:px-10 border border-neutral-800">
-
           <form className="space-y-6" onSubmit={handleRegister}>
-
             <div>
-              <label
-                htmlFor="name"
-                className="block text-sm font-medium text-gray-300"
-              >
+              <label htmlFor="name" className="block text-sm font-medium text-gray-300">
                 Full Name
               </label>
-
               <div className="mt-1">
                 <input
                   id="name"
@@ -126,13 +114,9 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label
-                htmlFor="email"
-                className="block text-sm font-medium text-gray-300"
-              >
+              <label htmlFor="email" className="block text-sm font-medium text-gray-300">
                 Email Address
               </label>
-
               <div className="mt-1">
                 <input
                   id="email"
@@ -149,13 +133,9 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label
-                htmlFor="password"
-                className="block text-sm font-medium text-gray-300"
-              >
+              <label htmlFor="password" className="block text-sm font-medium text-gray-300">
                 Password
               </label>
-
               <div className="mt-1">
                 <input
                   id="password"
@@ -188,7 +168,6 @@ export default function RegisterPage() {
                 {loading ? "Creating Account..." : "Register"}
               </button>
             </div>
-
           </form>
 
           <div className="mt-6">
@@ -196,11 +175,8 @@ export default function RegisterPage() {
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-neutral-800" />
               </div>
-
               <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-neutral-950 text-gray-400">
-                  Or
-                </span>
+                <span className="px-2 bg-neutral-950 text-gray-400">Or</span>
               </div>
             </div>
 
@@ -229,12 +205,10 @@ export default function RegisterPage() {
                     fill="#EA4335"
                   />
                 </svg>
-
                 {googleLoading ? "Connecting..." : "Continue with Google"}
               </button>
             </div>
 
-            {/* Account login link moved to the bottom */}
             <p className="mt-8 text-center text-sm text-gray-400">
               Already have an account?{" "}
               <Link
@@ -244,7 +218,6 @@ export default function RegisterPage() {
                 Login
               </Link>
             </p>
-
           </div>
         </div>
       </div>
