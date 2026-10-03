@@ -52,3 +52,12 @@ body {
     transform: translateY(0);
   }
 }
+
+/* Hide caret on normal text to prevent blinking cursor when clicking */
+body {
+  caret-color: transparent;
+}
+/* Show caret normally in input fields and textareas */
+input, textarea, [contenteditable="true"] {
+  caret-color: auto;
+}
