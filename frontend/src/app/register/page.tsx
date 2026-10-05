@@ -16,49 +16,50 @@ export default function RegisterPage() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError("");
+  
+const handleRegister = async (e: React.FormEvent<HTMLFormElement>) => {
+  e.preventDefault();
 
-    // Frontend password validation
-    const passwordRegex =
-      /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=[\]{};':"\\|<>?,./`~]).{8,}$/;
+  setLoading(true);
+  setError("");
 
-    if (!passwordRegex.test(password)) {
+  const passwordRegex =
+    /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=[\]{};':"\\|<>?,./`~]).{8,}$/;
+
+  if (!passwordRegex.test(password)) {
+    setError(
+      "Password must include at least 1 lowercase letter, 1 uppercase letter, 1 number, and 1 special character (e.g. !@#$%^&*)."
+    );
+    setLoading(false);
+    return;
+  }
+
+  const { error } = await supabase.auth.signUp({
+    email: email.trim(),
+    password,
+    options: {
+      data: {
+        full_name: fullName.trim(),
+      },
+    },
+  });
+
+  if (error) {
+    if (error.message.toLowerCase().includes("password")) {
       setError(
         "Password must include at least 1 lowercase letter, 1 uppercase letter, 1 number, and 1 special character (e.g. !@#$%^&*)."
       );
-      setLoading(false);
-      return;
-    }
-
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: fullName,
-        },
-      },
-    });
-
-    if (error) {
-      if (error.message.toLowerCase().includes("password")) {
-        setError(
-          "Password must include at least 1 lowercase letter, 1 uppercase letter, 1 number, and 1 special character (e.g. !@#$%^&*)."
-        );
-      } else {
-        setError(error.message);
-      }
-      setLoading(false);
-      return;
+    } else {
+      setError(error.message);
     }
 
     setLoading(false);
-    router.push("/login");
-  };
+    return;
+  }
 
+  setLoading(false);
+  router.push("/login");
+};
   const handleGoogleRegister = async () => {
     setGoogleLoading(true);
     setError("");

@@ -1,6 +1,8 @@
+
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -8,14 +10,43 @@ export default function LoginPage() {
   const router = useRouter();
   const supabase = createClient();
 
-  // Email/Password login ka dummy function (jab aap email auth lagayenge to isay update kar lijiyega)
-  const handleLogin = (e: React.FormEvent) => {
+  const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    router.push("/dashboard");
+
+    setLoading(true);
+    setError("");
+
+    const formData = new FormData(e.currentTarget);
+    const email = String(formData.get("email") || "").trim();
+    const password = String(formData.get("password") || "");
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (error) {
+      setError(
+        error.message === "Invalid login credentials"
+          ? "Incorrect email or password."
+          : error.message
+      );
+      setLoading(false);
+      return;
+    }
+
+    router.replace("/dashboard");
+    router.refresh();
   };
 
-  // Google Login Auth Backend Logic
   const handleGoogleLogin = async () => {
+    setGoogleLoading(true);
+    setError("");
+
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
@@ -24,24 +55,25 @@ export default function LoginPage() {
     });
 
     if (error) {
-      console.error("Google login error:", error);
-      alert(error.message);
+      setError(error.message);
+      setGoogleLoading(false);
     }
   };
 
   return (
     <div className="min-h-screen bg-black flex flex-col justify-center pt-32 pb-12 sm:px-6 lg:px-8 relative overflow-hidden">
-
       {/* Background Glow */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-green-500/10 blur-[150px] rounded-full pointer-events-none"></div>
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10 text-center">
-        
-        {/* Logo without link */}
+        {/* Logo */}
         <div className="inline-flex items-center gap-2 text-3xl font-bold tracking-tighter mb-6">
           <img src="/logo.png" alt="PakCut Logo" className="h-10 w-auto" />
-          <span className="text-white">Pak<span className="text-green-500">Cut</span></span>
+          <span className="text-white">
+            Pak<span className="text-green-500">Cut</span>
+          </span>
         </div>
+
         <h2 className="text-center text-3xl font-extrabold text-white">
           Welcome back
         </h2>
@@ -50,11 +82,14 @@ export default function LoginPage() {
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-10">
         <div className="bg-neutral-950 py-8 px-4 shadow sm:rounded-2xl sm:px-10 border border-neutral-800">
           <form className="space-y-6" onSubmit={handleLogin}>
-            
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-300">
+              <label
+                htmlFor="email"
+                className="block text-sm font-medium text-gray-300"
+              >
                 Email Address
               </label>
+
               <div className="mt-1">
                 <input
                   id="email"
@@ -69,9 +104,13 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-300">
+              <label
+                htmlFor="password"
+                className="block text-sm font-medium text-gray-300"
+              >
                 Password
               </label>
+
               <div className="mt-1">
                 <input
                   id="password"
@@ -93,24 +132,38 @@ export default function LoginPage() {
                   type="checkbox"
                   className="h-4 w-4 text-green-500 focus:ring-green-500 border-neutral-700 rounded bg-neutral-900"
                 />
-                <label htmlFor="remember-me" className="ml-2 block text-sm text-gray-400">
+
+                <label
+                  htmlFor="remember-me"
+                  className="ml-2 block text-sm text-gray-400"
+                >
                   Remember me
                 </label>
               </div>
 
               <div className="text-sm">
-                <a href="#" className="font-medium text-green-500 hover:text-green-400">
+                <Link
+                  href="/forgot-password"
+                  className="font-medium text-green-500 hover:text-green-400"
+                >
                   Forgot your password?
-                </a>
+                </Link>
               </div>
             </div>
+
+            {error && (
+              <p role="alert" className="text-sm text-red-400">
+                {error}
+              </p>
+            )}
 
             <div>
               <button
                 type="submit"
-                className="w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-sm text-sm font-bold text-black bg-green-500 hover:bg-green-400 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition focus:ring-offset-black"
+                disabled={loading || googleLoading}
+                className="w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-sm text-sm font-bold text-black bg-green-500 hover:bg-green-400 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition focus:ring-offset-black disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Login
+                {loading ? "Logging in..." : "Login"}
               </button>
             </div>
           </form>
@@ -120,6 +173,7 @@ export default function LoginPage() {
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-neutral-800" />
               </div>
+
               <div className="relative flex justify-center text-sm">
                 <span className="px-2 bg-neutral-950 text-gray-400">
                   Or
@@ -131,7 +185,8 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={handleGoogleLogin}
-                className="w-full flex justify-center items-center gap-3 py-3 px-4 border border-neutral-700 rounded-lg shadow-sm text-sm font-medium text-white bg-neutral-900 hover:bg-neutral-800 transition"
+                disabled={googleLoading || loading}
+                className="w-full flex justify-center items-center gap-3 py-3 px-4 border border-neutral-700 rounded-lg shadow-sm text-sm font-medium text-white bg-neutral-900 hover:bg-neutral-800 transition disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <svg className="h-5 w-5" viewBox="0 0 24 24">
                   <path
@@ -151,13 +206,19 @@ export default function LoginPage() {
                     fill="#EA4335"
                   />
                 </svg>
-                Continue with Google
+
+                {googleLoading
+                  ? "Connecting..."
+                  : "Continue with Google"}
               </button>
             </div>
 
             <p className="mt-8 text-center text-sm text-gray-400">
               Don't have an account?{" "}
-              <Link href="/register" className="font-medium text-green-500 hover:text-green-400 transition">
+              <Link
+                href="/register"
+                className="font-medium text-green-500 hover:text-green-400 transition"
+              >
                 Register
               </Link>
             </p>
