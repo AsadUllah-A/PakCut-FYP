@@ -1,8 +1,7 @@
-
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -13,6 +12,23 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState("");
+
+  // Check if user is already logged in
+  useEffect(() => {
+    const checkSession = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (session) {
+        router.replace("/dashboard");
+      }
+    };
+
+    checkSession();
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -68,7 +84,12 @@ export default function LoginPage() {
       <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10 text-center">
         {/* Logo */}
         <div className="inline-flex items-center gap-2 text-3xl font-bold tracking-tighter mb-6">
-          <img src="/logo.png" alt="PakCut Logo" className="h-10 w-auto" />
+          <img
+            src="/logo.png"
+            alt="PakCut Logo"
+            className="h-10 w-auto"
+          />
+
           <span className="text-white">
             Pak<span className="text-green-500">Cut</span>
           </span>
@@ -190,7 +211,7 @@ export default function LoginPage() {
               >
                 <svg className="h-5 w-5" viewBox="0 0 24 24">
                   <path
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74-2.21-8.09z"
                     fill="#4285F4"
                   />
                   <path
