@@ -1,4 +1,3 @@
-
 "use client";
 
 import Link from "next/link";
@@ -6,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
+import VideoUploader from "@/components/VideoUploader";
 
 function getUserName(user: User) {
   const metadata = user.user_metadata;
@@ -254,29 +254,7 @@ export default function DashboardPage() {
               Upload your video to start generating and styling subtitles.
             </p>
 
-            <div className="border border-dashed border-neutral-700 rounded-2xl p-16 flex flex-col items-center justify-center bg-neutral-900/30 hover:bg-neutral-900/80 hover:border-green-500/50 transition-all duration-300 cursor-pointer group">
-              <div className="mb-4 text-gray-500 group-hover:text-green-500 group-hover:scale-110 transition-all duration-300">
-                <svg
-                  className="w-12 h-12"
-                  fill="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path d="M4 4h16a2 2 0 012 2v12a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2zm0 2v12h16V6H4zm2 2h3v2H6V8zm0 4h3v2H6v-2zm0 4h3v2H6v-2zm5-8h7v2h-7V8zm0 4h7v2h-7v-2zm0 4h7v2h-7v-2z" />
-                </svg>
-              </div>
-
-              <h3 className="text-xl font-semibold text-white mb-1">
-                Drop your video here
-              </h3>
-
-              <p className="text-gray-400 text-sm mb-4">
-                or click to browse
-              </p>
-
-              <p className="text-gray-500 text-xs">
-                Supports MP4, WebM, MKV, MOV
-              </p>
-            </div>
+            <VideoUploader />
           </div>
         </div>
       </main>
