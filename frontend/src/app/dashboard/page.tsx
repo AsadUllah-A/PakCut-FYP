@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import VideoUploader from "@/components/VideoUploader";
+import { getAuthSession } from "@/lib/api/auth";
 
 function getUserName(user: User) {
   const metadata = user.user_metadata;
@@ -49,6 +50,15 @@ export default function DashboardPage() {
         return;
       }
 
+      try {
+        await getAuthSession();
+      } catch {
+        if (!mounted) return;
+        await supabase.auth.signOut();
+        router.replace("/login");
+        return;
+      }
+
       setUser(data.user);
       setLoading(false);
     };
@@ -57,12 +67,23 @@ export default function DashboardPage() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!mounted) return;
 
       if (event === "SIGNED_OUT" || !session?.user) {
         router.replace("/login");
         return;
+      }
+
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+        try {
+          await getAuthSession();
+        } catch {
+          if (!mounted) return;
+          await supabase.auth.signOut();
+          router.replace("/login");
+          return;
+        }
       }
 
       setUser(session.user);
