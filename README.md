@@ -1,245 +1,328 @@
-# PakCut 🎬
+# PakCut
 
-## An Automated AI-Powered Video Editing Tool for Desi Content Creators
+PakCut is a Final Year Project for an AI-assisted video editing platform aimed
+at Desi content creators. The product vision is to help creators upload a
+video, generate captions, apply automated edits, review the result, and export
+the finished video from one workspace.
 
-PakCut is a Final Year Project (FYP) designed to simplify and automate the video editing process for content creators.
+This repository currently contains a working frontend prototype and the first
+backend slice for authenticated video uploads. The complete AI processing and
+editing pipeline is not connected yet.
 
-It uses Artificial Intelligence to automate common and time-consuming editing tasks such as generating Roman Urdu captions, removing dead air and filler words, detecting scenes, enhancing audio, and automatically reframing videos.
+## Current project status
 
----
+### Working
 
-## ✨ Features
+- Next.js frontend with a dark, responsive PakCut interface.
+- Public landing page with product sections, feature cards, workflow
+  explanation, FAQ, and calls to action.
+- Supabase email/password registration and login.
+- Google OAuth entry points through Supabase.
+- OAuth callback route for completing browser authentication.
+- Protected dashboard, profile, and workspace navigation.
+- Profile name updates and logout through Supabase Auth.
+- Authenticated backend JWT verification using Supabase JWKS and ES256.
+- Authentication endpoint at `GET /api/auth/session`.
+- Client-side video validation:
+  - MP4, MOV, MKV, and WebM extensions.
+  - MIME-type validation when the browser provides a MIME type.
+  - Container signature validation for ISO-BMFF and EBML files.
+  - Empty-file rejection.
+  - Maximum file size of 500 MiB.
+- Direct browser-to-Cloudflare R2 upload flow:
+  1. The frontend requests an upload URL from the backend.
+  2. The backend creates a user-scoped video record and presigned PUT URL.
+  3. The browser uploads directly to R2 with progress reporting.
+  4. The frontend confirms the upload with the backend.
+- Backend authentication tests covering seven authentication scenarios.
 
-### 🔐 Secure Authentication
+### Prototype or not connected yet
 
-* User registration and login
-* User profile management
-* Authentication powered by Supabase
+The following features are represented in the UI or product design but are not
+implemented as an end-to-end processing pipeline in this repository:
 
-### 📂 Interactive Dashboard
+- Roman Urdu or English speech-to-text caption generation.
+- Dead-air removal.
+- Filler-word removal.
+- Scene detection and clip segmentation.
+- Audio enhancement or noise reduction.
+- Automatic reframing.
+- Manual timeline editing and trimming.
+- AI processing job status and progress tracking.
+- Rendered output generation and final-video export/download.
+- Persistent, database-backed recent-project listing.
+- Project actions such as opening, editing, deleting, or downloading a stored
+  project.
 
-* Clean and modern dark-themed interface
-* Upload and manage video projects
-* View recent projects
+The dashboard's AI-edit choices currently collect UI state and log the selected
+options; they do not start a backend processing job.
 
-### 📝 AI-Powered Captions
+The backend R2 integration imports `boto3`, but `boto3` is not currently
+declared in `backend/requirements.txt`. A clean backend environment may
+therefore require `pip install boto3` until the dependency manifest is updated.
 
-* Generate captions automatically from video speech
-* Support for Roman Urdu captions
-* Support for English captions
-* Designed for Desi and Urdu-English content creators
+## Features in detail
 
-### 🤖 AI-Powered Video Editing
+### Authentication and account management
 
-PakCut provides the following automated video editing features:
+- Registration with full name, email, and password.
+- Frontend password checks for a minimum of eight characters, including
+  uppercase, lowercase, number, and special character.
+- Email/password sign-in.
+- Google sign-in and registration entry points.
+- Redirects unauthenticated users to `/login`.
+- Profile display using the user's name, email fallback, or avatar metadata.
+- Profile name editing through Supabase user metadata.
+- Sign-out from the profile page.
 
-* **Dead-Air Removal** — Detects and removes unnecessary silent pauses.
-* **Filler-Word Removal** — Detects and removes unnecessary filler words such as "um", "uh", "matlab", "toh", and similar words.
-* **Scene Detection** — Detects changes between different scenes and identifies separate video segments.
-* **Audio Enhancement** — Improves voice quality and reduces unwanted background noise.
-* **Auto Reframe** — Automatically adjusts video framing to keep the main subject properly positioned for different aspect ratios.
+### Dashboard and upload experience
 
-### ✂️ Manual Trimming
+- Authenticated dashboard at `/dashboard`.
+- Drag-and-drop or file-picker upload interaction.
+- One-file-at-a-time upload behavior.
+- Local video preview before and during upload.
+- Upload progress reporting using `XMLHttpRequest`.
+- Upload error and validation messages.
+- Caption and AI-edit option dialogs in the uploader UI.
+- Supported formats shown to users as MP4, MOV, MKV, and WebM.
 
-* Interactive video timeline
-* Precise manual trimming
-* Allows creators to make additional adjustments after AI editing
+### Storage and backend API
 
----
+The FastAPI backend currently exposes:
 
-## 🛠️ Tech Stack
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | Health-style root response |
+| `GET` | `/api/auth/session` | Return the authenticated user's canonical Supabase subject ID |
+| `POST` | `/api/videos/init-upload` | Create a video record and generate a Cloudflare R2 presigned upload URL |
+| `POST` | `/api/videos/complete-upload` | Mark an owned video record as uploaded |
+
+Video objects use a user-scoped key in the following form:
+
+```text
+users/{user_id}/videos/{video_id}_{file_name}
+```
+
+The backend uses Supabase's service-role client for database operations and
+Cloudflare R2's S3-compatible API for presigned uploads.
+
+### Public pages
+
+The frontend includes the following routes:
+
+- `/` - landing page
+- `/about` - project/about information
+- `/usecases` - use cases
+- `/support` - support information
+- `/privacy` - privacy page
+- `/terms` - terms page
+- `/login` - login
+- `/register` - registration
+- `/auth/callback` - OAuth callback
+- `/dashboard` - authenticated upload workspace
+- `/recent-projects` - project-list prototype
+- `/profile` - authenticated profile settings
+
+## Technology stack
 
 ### Frontend
 
-* Next.js
-* React
-* TypeScript
-* Tailwind CSS
+- Next.js `16.3.6` with the App Router
+- React `19.2.8`
+- TypeScript
+- Tailwind CSS `4`
+- `lucide-react`
+- Supabase JavaScript client and `@supabase/ssr`
 
-### Backend & Authentication
+### Backend
 
-* Supabase
+- FastAPI
+- Pydantic Settings
+- Supabase Python client
+- PyJWT
+- Cryptography
+- Cloudflare R2 through its S3-compatible API
+- Uvicorn for serving the API
 
-### AI & Video Processing
+### External services
 
-* Whisper / Faster-Whisper
-* FFmpeg
-* PyTorch
-* Transformers
-* OpenCV
+- Supabase Auth
+- Supabase database
+- Cloudflare R2 object storage
 
-### UI
-
-* Custom SVG icons
-* CSS
-* Glassmorphism effects
-
----
-
-## 📁 Project Structure
+## Repository structure
 
 ```text
 PakCut-FYP/
-│
 ├── frontend/
-│   ├── src/
-│   ├── public/
-│   ├── package.json
-│   └── ...
-│
+│   ├── src/app/              # Next.js routes and pages
+│   ├── src/components/      # Reusable landing page and uploader components
+│   ├── src/lib/api/         # Backend API clients and response types
+│   ├── src/lib/supabase/    # Browser Supabase client
+│   ├── src/lib/video_upload.ts
+│   ├── public/               # Logo and demo media
+│   └── package.json
 ├── backend/
-│   └── ...
-│
+│   ├── app/api/routes/       # Auth and video upload routes
+│   ├── app/core/             # Settings and JWT verification
+│   ├── app/schemas/          # Pydantic request/response schemas
+│   ├── app/services/         # Cloudflare R2 integration
+│   ├── tests/                # Backend tests
+│   ├── main.py               # Backend export entry point
+│   └── requirements.txt
 └── README.md
 ```
 
----
+## Prerequisites
 
-## 🚀 Getting Started
+- Node.js 20 or newer is recommended for the current Next.js version.
+- npm.
+- Python 3.12 or a compatible Python version.
+- A Supabase project with Auth enabled.
+- A Cloudflare R2 bucket and API token with permission to create objects.
+- A Supabase `videos` table matching the fields used by
+  `backend/app/api/routes/video.py`.
 
-Follow these steps to run PakCut locally.
+## Local setup
 
-### Prerequisites
-
-Make sure you have the following installed:
-
-* Node.js v16 or higher
-* npm
-* Git
-* A Supabase project
-
----
-
-## 📥 Clone the Repository
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/AsadUllah-A/PakCut-FYP.git
 cd PakCut-FYP
 ```
 
----
-
-## 💻 Frontend Setup
-
-Move into the frontend directory:
+### 2. Configure the frontend
 
 ```bash
 cd frontend
-```
-
-Install the required dependencies:
-
-```bash
 npm install
 ```
 
-Start the development server:
+Create `frontend/.env.local`:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+NEXT_PUBLIC_BACKEND_URL=http://127.0.0.1:8000
+```
+
+Start the frontend:
 
 ```bash
 npm run dev
 ```
 
-The frontend will normally be available at:
+The frontend is available at <http://localhost:3000>.
 
-```text
-http://localhost:3000
+### 3. Configure the backend
+
+From the repository root:
+
+```bash
+cd backend
+python -m venv venv
 ```
 
----
+Activate the virtual environment on Windows:
 
-## 🔑 Environment Variables
+```powershell
+.\venv\Scripts\Activate.ps1
+```
 
-Create a `.env.local` file inside the `frontend` directory.
+Install the backend dependencies:
 
-Add the required Supabase environment variables:
+```bash
+pip install -r requirements.txt
+```
+
+Create `backend/.env`:
 
 ```env
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+
+CLOUDFLARE_R2_ACCOUNT_ID=your_cloudflare_account_id
+CLOUDFLARE_R2_ACCESS_KEY_ID=your_r2_access_key_id
+CLOUDFLARE_R2_SECRET_ACCESS_KEY=your_r2_secret_access_key
+CLOUDFLARE_R2_BUCKET_NAME=your_r2_bucket_name
 ```
 
-Replace the placeholder values with the credentials from your Supabase project.
+Start the API from the `backend` directory:
 
-Do not commit `.env.local` or any other file containing private credentials to GitHub.
-
----
-
-## 🗄️ Supabase
-
-PakCut uses Supabase for:
-
-* User authentication
-* Database management
-* User data
-* Project-related data
-
-Create a Supabase project and configure the required authentication and database settings before running the application.
-
----
-
-## 🎯 Project Workflow
-
-The basic PakCut workflow is:
-
-```text
-Upload Video
-     ↓
-Select AI Features
-     ↓
-AI Video Processing
-     ↓
-Review Edited Video
-     ↓
-Manual Adjustments
-     ↓
-Export Final Video
+```bash
+uvicorn app.main:app --reload --port 8000
 ```
 
----
+The API is available at <http://127.0.0.1:8000>. The interactive OpenAPI
+documentation is available at <http://127.0.0.1:8000/docs>.
 
-## 🎥 Target Users
+> Keep service-role keys, R2 secrets, and `.env` files private. They must not
+> be exposed through frontend environment variables or committed to Git.
 
-PakCut is designed primarily for:
+## Database requirement
 
-* Desi Content Creators
-* Influencers
-* Podcast Video Creators
-* YouTubers
-* Social Media Creators
-* Brand Promotion Creators and Agencies
+The upload route expects a Supabase table named `videos`. At minimum, the
+current backend inserts and updates these columns:
 
----
+- `id`
+- `user_id`
+- `file_name`
+- `storage_path`
+- `file_size`
+- `status`
 
-## 🎓 Final Year Project
+The repository does not currently include Supabase migrations or a database
+schema file. Create and secure the table in the Supabase project before using
+the upload workflow.
 
-**Project Name:** PakCut
+## Testing and quality checks
 
-**Project Title:**
-An Automated AI-Powered Video Editing Tool for Desi Content Creators
+Run the backend authentication tests from the `backend` directory:
 
-**Project Type:** Final Year Project (FYP)
+```powershell
+.\venv\Scripts\python.exe -m unittest discover -s tests -p "test*.py"
+```
 
-**University:** Riphah International University Islamabad
+Run the frontend lint check from the `frontend` directory:
 
----
+```bash
+npm run lint
+```
 
-## 👥 Team
+Create a production frontend build with:
 
-* Ahmed Aziz
-* Asad Ullah
+```bash
+npm run build
+```
 
----
+## Known limitations and next steps
 
-## 📌 Project Status
+1. Add a real processing service and job model for captions and AI edits.
+2. Connect the uploader's selected options to backend processing endpoints.
+3. Add transcription, Roman Urdu caption formatting, and caption rendering.
+4. Add FFmpeg-based editing, audio processing, scene detection, and reframing.
+5. Add processing progress, retries, cancellation, and failure reporting.
+6. Replace the hardcoded recent-projects data with authenticated database
+   queries.
+7. Add output storage, playback, download, and project lifecycle operations.
+8. Add Supabase migrations, row-level security policies, and deployment
+   configuration.
+9. Add integration tests for R2 uploads, database ownership checks, and the
+   complete frontend-to-backend upload flow.
+10. Add the missing password-reset route and complete the password-reset flow
+    referenced by the login page.
 
-PakCut is currently under active development as a Final Year Project.
+## Academic project information
 
-New AI-powered video editing capabilities and improvements are being developed as the project progresses.
+- **Project:** PakCut
+- **Type:** Final Year Project (FYP)
+- **Title:** An Automated AI-Powered Video Editing Tool for Desi Content
+  Creators
+- **University:** Riphah International University Islamabad
+- **Team:** Ahmed Aziz and Asad Ullah
 
----
+## License
 
-## 📄 License
-
-This project is developed as an academic Final Year Project.
-
-All rights reserved.
+This project is developed as an academic Final Year Project. No open-source
+license has been specified yet.
