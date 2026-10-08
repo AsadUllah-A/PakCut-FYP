@@ -18,7 +18,7 @@ export default function Hero() {
         {/* Heading */}
         <h1 className="text-5xl md:text-7xl font-extrabold tracking-tight text-white mb-6 max-w-4xl mx-auto leading-tight">
           AI Video Editing for <br className="hidden md:block"/>
-          <span className="text-green-500">Desi Creators</span>
+          <span className="text-green-500">Digital Creators</span>
         </h1>
 
         {/* Subtitle */}

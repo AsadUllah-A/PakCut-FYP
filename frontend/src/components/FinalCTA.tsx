@@ -10,7 +10,7 @@ export default function FinalCTA() {
           Try it <span className="text-green-500">now</span>
         </h2>
         
-        {/* Fake Upload Interface (Static UI) */}
+    
         <div className="border-2 border-dashed border-neutral-700 bg-neutral-900/50 hover:bg-neutral-800/80 transition-all duration-300 rounded-3xl p-16 flex flex-col items-center justify-center group">
           <div className="w-20 h-20 bg-neutral-800 rounded-full flex items-center justify-center mb-6">
             <svg className="w-8 h-8 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
