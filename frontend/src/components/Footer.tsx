@@ -14,7 +14,7 @@ export default function Footer() {
                <span>Pak<span className="text-green-500">Cut</span></span>
             </Link>
             <p className="text-gray-400 max-w-sm mb-6">
-              An Automated AI-Powered Video Editing Tool for Desi Content Creators. (Final Year Project)
+              An Automated AI-Powered Video Editing Tool for Digital Content Creators. (Final Year Project)
             </p>
           </div>
 

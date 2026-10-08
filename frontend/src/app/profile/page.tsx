@@ -1,4 +1,3 @@
-
 "use client";
 
 import Link from "next/link";
@@ -16,11 +15,6 @@ export default function ProfilePage() {
 
   const [loading, setLoading] = useState(true);
   const [savingName, setSavingName] = useState(false);
-  const [changingPassword, setChangingPassword] = useState(false);
-
-  const [oldPassword, setOldPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
 
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -101,79 +95,6 @@ export default function ProfilePage() {
 
     setInitial(trimmedName.charAt(0).toUpperCase());
     setMessage("Profile updated successfully.");
-  };
-
-  // Change password
-  const handleChangePassword = async () => {
-    setError("");
-    setMessage("");
-
-    if (!oldPassword || !newPassword || !confirmPassword) {
-      setError("Please fill in all password fields.");
-      return;
-    }
-
-    if (newPassword.length < 6) {
-      setError("New password must be at least 6 characters.");
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setError("New password and confirm password do not match.");
-      return;
-    }
-
-    if (oldPassword === newPassword) {
-      setError("New password must be different from the old password.");
-      return;
-    }
-
-    setChangingPassword(true);
-
-    try {
-      // Get current logged-in user
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user || !user.email) {
-        setError("User session not found. Please login again.");
-        return;
-      }
-
-      // Verify old password
-      const { error: signInError } =
-        await supabase.auth.signInWithPassword({
-          email: user.email,
-          password: oldPassword,
-        });
-
-      if (signInError) {
-        setError("Old password is incorrect.");
-        return;
-      }
-
-      // Update password in Supabase Auth
-      const { error: updateError } = await supabase.auth.updateUser({
-        password: newPassword,
-      });
-
-      if (updateError) {
-        setError(updateError.message);
-        return;
-      }
-
-      // Clear fields
-      setOldPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-
-      setMessage("Password changed successfully.");
-    } catch (err) {
-      setError("Something went wrong. Please try again.");
-    } finally {
-      setChangingPassword(false);
-    }
   };
 
   if (loading) {
@@ -331,7 +252,7 @@ export default function ProfilePage() {
               </h1>
 
               <p className="text-gray-400 text-sm">
-                Manage your personal information and security settings.
+                Manage your personal information and account settings.
               </p>
             </div>
 
@@ -362,37 +283,6 @@ export default function ProfilePage() {
           <div className="bg-neutral-950 border border-neutral-900 rounded-2xl p-8">
 
             <div className="space-y-8">
-
-              {/* Profile Picture */}
-              <div className="flex items-center gap-6">
-
-                <div className="w-20 h-20 rounded-full bg-neutral-800 flex items-center justify-center text-3xl font-bold text-green-500 border border-neutral-700">
-                  {initial}
-                </div>
-
-                <div>
-                  <h3 className="text-lg font-medium text-white mb-1">
-                    Profile Picture
-                  </h3>
-
-                  <p className="text-sm text-gray-400 mb-3">
-                    PNG, JPG up to 5MB
-                  </p>
-
-                  <label className="cursor-pointer text-sm bg-neutral-900 border border-neutral-700 px-4 py-2 rounded-lg hover:border-green-500 transition-colors">
-                    Upload new
-
-                    <input
-                      type="file"
-                      className="hidden"
-                      accept="image/*"
-                    />
-                  </label>
-                </div>
-
-              </div>
-
-              <hr className="border-neutral-900" />
 
               {/* Personal Information */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -446,76 +336,6 @@ export default function ProfilePage() {
                   className="bg-green-500 text-black font-bold px-8 py-3 rounded-lg hover:bg-green-400 transition disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {savingName ? "Saving..." : "Save Changes"}
-                </button>
-              </div>
-
-              <hr className="border-neutral-900" />
-
-              {/* Change Password */}
-              <div>
-
-                <h3 className="text-lg font-medium text-white mb-4">
-                  Change Password
-                </h3>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
-                      Old Password
-                    </label>
-
-                    <input
-                      type="password"
-                      value={oldPassword}
-                      onChange={(e) => setOldPassword(e.target.value)}
-                      placeholder="Enter old password"
-                      className="w-full bg-neutral-900 border border-neutral-800 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-green-500 transition"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
-                      New Password
-                    </label>
-
-                    <input
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Enter new password"
-                      className="w-full bg-neutral-900 border border-neutral-800 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-green-500 transition"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
-                      Confirm Password
-                    </label>
-
-                    <input
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Confirm new password"
-                      className="w-full bg-neutral-900 border border-neutral-800 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-green-500 transition"
-                    />
-                  </div>
-
-                </div>
-
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={handleChangePassword}
-                  disabled={changingPassword}
-                  className="bg-green-500 text-black font-bold px-8 py-3 rounded-lg hover:bg-green-400 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {changingPassword
-                    ? "Changing Password..."
-                    : "Change Password"}
                 </button>
               </div>
 

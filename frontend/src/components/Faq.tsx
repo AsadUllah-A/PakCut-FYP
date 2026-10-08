@@ -4,7 +4,7 @@ import { useState } from "react";
 const faqs = [
   {
     question: "What exactly is PakCut?",
-    answer: "PakCut is an AI-powered video editing tool designed specifically for Desi content creators. It automates repetitive tasks like removing dead air (silence), extracting filler words, and generating captions, so you can focus on storytelling."
+    answer: "PakCut is an AI-powered video editing tool designed specifically for Digital content creators. It automates repetitive tasks like removing dead air (silence), extracting filler words, and generating captions, so you can focus on storytelling."
   },
   {
     question: "Does it support Roman Urdu and Code-Mixed speech?",
