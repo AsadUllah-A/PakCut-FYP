@@ -12,15 +12,16 @@ import {
   MAX_VIDEO_SIZE_LABEL,
   SUPPORTED_FORMATS_LABEL,
   VIDEO_INPUT_ACCEPT,
-  formatFileSize,
   validateVideoFile,
 } from "@/lib/video_upload";
+import { uploadVideoWorkflow } from "@/lib/api/videos";
 
 type VideoUploaderProps = {
   onFileChange?: (file: File | null) => void;
+  onUploadSuccess?: (videoId: string, storagePath: string) => void;
 };
 
-export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
+export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUploaderProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const latestRequest = useRef(0);
 
@@ -29,6 +30,11 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isValidating, setIsValidating] = useState(false);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+
+  // Upload States
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadedVideoId, setUploadedVideoId] = useState<string | null>(null);
 
   // Popup States
   const [showMainPopup, setShowMainPopup] = useState(false);
@@ -45,7 +51,6 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
     autoReframe: false,
   });
 
-  // Data for AI Edit Options
   const aiFeatures: Array<{ key: keyof typeof editOptions; label: string; desc: string }> = [
     { key: "deadAir", label: "Dead-air removal", desc: "Automatically detects and removes silent pauses to keep your video engaging." },
     { key: "fillerWord", label: "Filler-word removal", desc: "Detects and cuts out 'ums', 'ahs', and other repetitive filler words." },
@@ -55,7 +60,7 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
     { key: "autoReframe", label: "Auto reframe", desc: "Dynamically tracks the main subject to fit vertical or square aspect ratios perfectly." },
   ];
 
-  // Create/revoke the local preview URL.
+  // Local Blob URL Preview
   useEffect(() => {
     if (!file) {
       setVideoUrl(null);
@@ -83,11 +88,9 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
     }
 
     setIsValidating(true);
-
     const result = await validateVideoFile(files[0]);
 
     if (requestId !== latestRequest.current) return;
-
     setIsValidating(false);
 
     if (!result.ok) {
@@ -95,9 +98,27 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
       return;
     }
 
-    setFile(result.file);
-    onFileChange?.(result.file);
-    setShowMainPopup(true); // Show main popup on successful upload
+    const validFile = result.file;
+    setFile(validFile);
+    onFileChange?.(validFile);
+    setShowMainPopup(true);
+
+    // Actual Cloudflare R2 Upload Workflow Trigger
+    try {
+      setIsUploading(true);
+      setUploadProgress(0);
+
+      const videoId = await uploadVideoWorkflow(validFile, (progressPercent) => {
+        setUploadProgress(progressPercent);
+      });
+
+      setUploadedVideoId(videoId);
+      setIsUploading(false);
+      onUploadSuccess?.(videoId, "");
+    } catch (err: any) {
+      setIsUploading(false);
+      setError(err.message || "Failed to upload video to Cloud storage.");
+    }
   };
 
   const openFileDialog = () => {
@@ -137,6 +158,9 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
   const handleRemove = () => {
     latestRequest.current += 1;
     setIsValidating(false);
+    setIsUploading(false);
+    setUploadProgress(0);
+    setUploadedVideoId(null);
     setFile(null);
     setVideoUrl(null);
     setError(null);
@@ -153,6 +177,16 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
     }));
   };
 
+  const handleContinueAction = (mode: "captions" | "ai_edit") => {
+    if (isUploading) {
+      alert("Please wait until video upload to cloud storage completes.");
+      return;
+    }
+
+    console.log("Proceeding with Video ID:", uploadedVideoId, "Mode:", mode, "Selected Edits:", editOptions);
+    // Workspace redirect logic or state update
+  };
+
   return (
     <div>
       <input
@@ -165,7 +199,7 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
         aria-hidden="true"
       />
 
-      {/* Upload Area (Visible when no popups are open) */}
+      {/* Upload Dropzone */}
       {!showMainPopup && !showCaptionsPopup && !showAiEditPopup && (
         <div
           role="button"
@@ -210,16 +244,16 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
       )}
 
       {error && (
-        <p role="alert" className="mt-4 text-sm text-red-400">
+        <p role="alert" className="mt-4 text-sm text-red-400 text-center">
           {error}
         </p>
       )}
 
-      {/* Popups Overlay (Light Blur) */}
+      {/* Popups Overlay */}
       {(showMainPopup || showCaptionsPopup || showAiEditPopup) && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[3px] p-4">
           
-          {/* Main Popup: Video + Initial Action Buttons */}
+          {/* Main Popup */}
           {showMainPopup && !showCaptionsPopup && !showAiEditPopup && (
             <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-3xl flex flex-col max-h-[90vh] shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               {/* Header */}
@@ -238,23 +272,42 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
                 </button>
               </div>
 
-              {/* Video Preview */}
-              <div className="p-6 flex-1 overflow-hidden flex justify-center items-center bg-[#0a0a0a]">
+              {/* Video Preview & Upload Progress */}
+              <div className="p-6 flex-1 overflow-hidden flex flex-col justify-center items-center bg-[#0a0a0a]">
                 {videoUrl && (
                   <video
                     src={videoUrl}
                     controls
                     preload="metadata"
-                    className="max-h-[45vh] w-auto max-w-full rounded-xl border border-neutral-800 shadow-lg"
+                    className="max-h-[38vh] w-auto max-w-full rounded-xl border border-neutral-800 shadow-lg"
                   />
                 )}
+
+                {/* Direct Upload Progress Bar */}
+                <div className="w-full mt-4 px-4">
+                  <div className="flex justify-between text-xs text-gray-400 mb-1">
+                    <span>{isUploading ? "Uploading to Cloud Storage..." : "Upload Complete"}</span>
+                    <span>{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-2 bg-neutral-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-green-500 transition-all duration-300"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Action Buttons as Cards */}
               <div className="p-6 border-t border-neutral-900 bg-neutral-950 flex flex-col sm:flex-row gap-6">
                 <button
                   onClick={() => setShowCaptionsPopup(true)}
-                  className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:bg-neutral-800 hover:border-green-500/50 transition-all group shadow-sm hover:shadow-[0_0_20px_rgba(34,197,94,0.15)]"
+                  disabled={isUploading}
+                  className={`flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl transition-all group shadow-sm ${
+                    isUploading
+                      ? "opacity-50 cursor-not-allowed"
+                      : "hover:bg-neutral-800 hover:border-green-500/50 hover:shadow-[0_0_20px_rgba(34,197,94,0.15)]"
+                  }`}
                 >
                   <div className="w-12 h-12 rounded-full bg-green-500/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
                     <svg className="w-6 h-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -269,7 +322,12 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
 
                 <button
                   onClick={() => setShowAiEditPopup(true)}
-                  className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:bg-neutral-800 hover:border-green-500/50 transition-all group shadow-sm hover:shadow-[0_0_20px_rgba(34,197,94,0.15)]"
+                  disabled={isUploading}
+                  className={`flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl transition-all group shadow-sm ${
+                    isUploading
+                      ? "opacity-50 cursor-not-allowed"
+                      : "hover:bg-neutral-800 hover:border-green-500/50 hover:shadow-[0_0_20px_rgba(34,197,94,0.15)]"
+                  }`}
                 >
                   <div className="w-12 h-12 rounded-full bg-green-500/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
                     <svg className="w-6 h-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -329,7 +387,11 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
                 >
                   Cancel
                 </button>
-                <button className="px-8 py-2.5 bg-green-500 text-black font-semibold rounded-lg hover:bg-green-400 transition-colors">
+                <button
+                  onClick={() => handleContinueAction("captions")}
+                  disabled={isUploading}
+                  className="px-8 py-2.5 bg-green-500 text-black font-semibold rounded-lg hover:bg-green-400 transition-colors disabled:opacity-50"
+                >
                   Continue
                 </button>
               </div>
@@ -355,7 +417,6 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
               </div>
 
               <div className="p-8">
-                {/* 3 Rows x 2 Columns Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {aiFeatures.map((feature) => (
                     <label 
@@ -366,7 +427,6 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
                           : 'bg-neutral-900 border-neutral-800 hover:border-neutral-700'
                       }`}
                     >
-                      {/* Custom Checkbox */}
                       <div className="flex-shrink-0 mr-4">
                         <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${
                           editOptions[feature.key] ? 'bg-green-500 border-green-500' : 'border-neutral-600 bg-neutral-950 group-hover:border-neutral-500'
@@ -377,28 +437,23 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
                         </div>
                       </div>
 
-                      {/* Label Text */}
                       <div className="flex-1">
                         <span className={`font-semibold transition-colors ${editOptions[feature.key] ? 'text-green-400' : 'text-gray-200'}`}>
                           {feature.label}
                         </span>
                       </div>
 
-                      {/* Info Tooltip (ⓘ) */}
                       <div className="relative group/info ml-2 flex items-center h-full">
                         <div className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-serif text-gray-500 border border-transparent hover:bg-neutral-800 hover:text-white hover:border-neutral-700 transition-colors cursor-help">
                           i
                         </div>
                         
-                        {/* Tooltip Popup Box */}
                         <div className="absolute bottom-full right-0 mb-2 w-56 p-3 bg-neutral-800 border border-neutral-700 text-xs text-gray-200 rounded-lg opacity-0 invisible group-hover/info:opacity-100 group-hover/info:visible transition-all duration-200 z-[100] shadow-xl text-left pointer-events-none">
                           {feature.desc}
-                          {/* Tooltip Arrow */}
                           <div className="absolute top-full right-2 -mt-[1px] border-4 border-transparent border-t-neutral-800"></div>
                         </div>
                       </div>
 
-                      {/* Hidden actual checkbox */}
                       <input
                         type="checkbox"
                         checked={editOptions[feature.key]}
@@ -417,7 +472,11 @@ export default function VideoUploader({ onFileChange }: VideoUploaderProps) {
                 >
                   Cancel
                 </button>
-                <button className="px-8 py-2.5 bg-green-500 text-black font-semibold rounded-lg hover:bg-green-400 transition-colors">
+                <button
+                  onClick={() => handleContinueAction("ai_edit")}
+                  disabled={isUploading}
+                  className="px-8 py-2.5 bg-green-500 text-black font-semibold rounded-lg hover:bg-green-400 transition-colors disabled:opacity-50"
+                >
                   Continue
                 </button>
               </div>

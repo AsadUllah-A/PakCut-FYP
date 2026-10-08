@@ -86,6 +86,10 @@ export default function DashboardPage() {
     user.user_metadata?.picture ||
     null;
 
+  const handleUploadSuccess = (videoId: string) => {
+    console.log("Uploaded successfully from Dashboard! Video ID:", videoId);
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex h-screen bg-black text-white font-sans overflow-hidden">
       {/* Sidebar */}
@@ -254,7 +258,7 @@ export default function DashboardPage() {
               Upload your video to start generating and styling subtitles.
             </p>
 
-            <VideoUploader />
+            <VideoUploader onUploadSuccess={handleUploadSuccess} />
           </div>
         </div>
       </main>
