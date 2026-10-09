@@ -214,8 +214,15 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
       return;
     }
 
-    console.log("Proceeding with Video ID:", uploadedVideoId, "Mode:", mode, "Selected Edits:", editOptions);
-    // Workspace redirect logic or state update
+    setShowMainPopup(false);
+    setShowCaptionsPopup(false);
+    setShowAiEditPopup(false);
+
+    if (mode === "captions") {
+      router.push(`/caption-edit?lang=${captionLang}`);
+    } else {
+      router.push("/ai-edit");
+    }
   };
 
   return (
