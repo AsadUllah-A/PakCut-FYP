@@ -10,7 +10,8 @@ interface InitUploadResponse {
 
 export async function uploadVideoWorkflow(
   file: File,
-  onProgress?: (progressPercentage: number) => void
+  onProgress?: (progressPercentage: number) => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   // 1. Client instance create karein
   const supabase = createClient();
@@ -26,6 +27,7 @@ export async function uploadVideoWorkflow(
   // 3. Step 1: Call /init-upload backend endpoint
   const initRes = await fetch(`${BACKEND_URL}/api/videos/init-upload`, {
     method: 'POST',
+    signal,
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${token}`,
@@ -46,6 +48,17 @@ export async function uploadVideoWorkflow(
   // 4. Step 2: Direct PUT Request to Cloudflare R2 via Presigned URL
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const handleAbort = () => {
+      xhr.abort();
+      reject(new DOMException('Upload aborted by user.', 'AbortError'));
+    };
+
+    if (signal?.aborted) {
+      handleAbort();
+      return;
+    }
+
+    signal?.addEventListener('abort', handleAbort, { once: true });
     xhr.open('PUT', upload_url, true);
     xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
 
@@ -59,6 +72,7 @@ export async function uploadVideoWorkflow(
     }
 
     xhr.onload = () => {
+      signal?.removeEventListener('abort', handleAbort);
       if (xhr.status === 200 || xhr.status === 204) {
         resolve();
       } else {
@@ -66,13 +80,21 @@ export async function uploadVideoWorkflow(
       }
     };
 
-    xhr.onerror = () => reject(new Error('Network error during video upload'));
+    xhr.onerror = () => {
+      signal?.removeEventListener('abort', handleAbort);
+      reject(new Error('Network error during video upload'));
+    };
+    xhr.onabort = () => {
+      signal?.removeEventListener('abort', handleAbort);
+      reject(new DOMException('Upload aborted by user.', 'AbortError'));
+    };
     xhr.send(file);
   });
 
   // 5. Step 3: Call /complete-upload backend endpoint
   const completeRes = await fetch(`${BACKEND_URL}/api/videos/complete-upload`, {
     method: 'POST',
+    signal,
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${token}`,
@@ -85,4 +107,26 @@ export async function uploadVideoWorkflow(
   }
 
   return video_id;
+}
+
+export async function deleteVideoWorkflow(videoId: string): Promise<void> {
+  const supabase = createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+  const token = session?.access_token;
+
+  if (!token) {
+    throw new Error('User is not authenticated');
+  }
+
+  const response = await fetch(`${BACKEND_URL}/api/videos/${videoId}`, {
+    method: 'DELETE',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json();
+    throw new Error(errorData.detail || 'Failed to delete video');
+  }
 }

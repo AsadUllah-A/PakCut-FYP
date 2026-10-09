@@ -2,14 +2,14 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_current_user
-from app.supabase import supabase  # Make sure app/core/supabase.py me client initialization ho
+from app.supabase import supabase  # Supabase client initialization
 from app.schemas.user import CurrentUser
 from app.schemas.video import (
     VideoUploadCompleteRequest,
     VideoUploadInitRequest,
     VideoUploadInitResponse,
 )
-from app.services.r2_service import generate_presigned_upload_url
+from app.services.r2_service import generate_presigned_upload_url, delete_object_from_r2
 
 router = APIRouter(prefix="/api/videos", tags=["Videos"])
 
@@ -103,4 +103,69 @@ async def complete_video_upload(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to confirm upload completion: {str(e)}",
+        )
+
+
+@router.delete("/{video_id}", status_code=status.HTTP_200_OK)
+async def cancel_or_delete_video(
+    video_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Jab user cross button press kare tab request cancel / record delete karne ke liye:
+    1. Check karta hai ke video user ki hai ya nahi.
+    2. Storage path lekar Cloudflare R2 se object delete karta hai.
+    3. Supabase 'videos' table se record delete karta hai.
+    """
+    try:
+        user_id = str(current_user.id)
+
+        # 1. Video record fetch karein taakay storage_path mil sakay
+        video_response = (
+            supabase.table("videos")
+            .select("storage_path")
+            .eq("id", video_id)
+            .eq("user_id", user_id)
+            .single()
+            .execute()
+        )
+
+        if not video_response.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video not found or unauthorized.",
+            )
+
+        storage_path = video_response.data.get("storage_path")
+
+        # 2. Cloudflare R2 se Object delete karein (agar storage_path exist karta hai)
+        if storage_path:
+            delete_object_from_r2(storage_path)
+
+        # 3. Supabase Database se Video record delete karein
+        db_delete_response = (
+            supabase.table("videos")
+            .delete()
+            .eq("id", video_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+
+        if not db_delete_response.data:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to delete video record from database.",
+            )
+
+        return {
+            "message": "Video cancelled and successfully removed from Cloudflare R2 and Database.",
+            "video_id": video_id,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to cancel/delete video: {str(e)}",
         )

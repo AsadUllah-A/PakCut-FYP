@@ -1,6 +1,7 @@
 import os
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -32,3 +33,18 @@ def generate_presigned_upload_url(object_key: str, expires_in: int = 1800) -> st
         ExpiresIn=expires_in,
     )
     return url
+
+
+def delete_object_from_r2(object_key: str) -> bool:
+    """
+    Cloudflare R2 bucket se video file delete karta hai.
+    """
+    try:
+        s3_client.delete_object(
+            Bucket=R2_BUCKET_NAME,
+            Key=object_key,
+        )
+        return True
+    except ClientError as e:
+        print(f"Error deleting object from R2: {str(e)}")
+        return False
