@@ -79,7 +79,10 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
   ];
 
   useEffect(() => {
-    if (!file) return;
+    if (!file) {
+      setVideoUrl(null);
+      return;
+    }
     const url = URL.createObjectURL(file);
     setVideoUrl(url);
     return () => URL.revokeObjectURL(url);
@@ -121,24 +124,16 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
       setIsUploading(true);
       setUploadProgress(0);
 
-      const videoId = await uploadVideoWorkflow(
-        validFile,
-        (progressPercent) => {
-          setUploadProgress(progressPercent);
-        },
-        abortControllerRef.current.signal
-      );
+      const videoId = await uploadVideoWorkflow(validFile, (progressPercent) => {
+        setUploadProgress(progressPercent);
+      });
 
       setUploadedVideoId(videoId);
       setIsUploading(false);
       onUploadSuccess?.(videoId, "");
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        console.log("Upload aborted by user.");
-        return;
-      }
+    } catch (err: any) {
       setIsUploading(false);
-      setError(err instanceof Error ? err.message : "Failed to upload video to Cloud storage.");
+      setError(err.message || "Failed to upload video to Cloud storage.");
     }
   };
 
@@ -325,7 +320,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                 {videoUrl && <video src={videoUrl} controls preload="metadata" className="max-h-[35vh] w-auto max-w-full rounded-xl border border-neutral-800 shadow-lg" />}
                 <div className="w-full mt-4 px-4 max-w-lg">
                   <div className="flex justify-between text-xs text-gray-400 mb-1">
-                    <span>{isUploading ? "Uploading ..." : "Upload Complete"}</span>
+                    <span>{isUploading ? "Uploading to Cloud Storage..." : "Upload Complete"}</span>
                     <span>{uploadProgress}%</span>
                   </div>
                   <div className="w-full h-1.5 bg-neutral-800 rounded-full overflow-hidden">
