@@ -445,15 +445,15 @@ function CaptionEditorContent() {
           </div>
         </div>
 
-        {/* --- CENTER AREA: Video Preview (LIVE RENDER) --- */}
-        <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-8 relative">
-          <div className="relative aspect-[9/16] h-full max-h-[70vh] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex flex-col justify-center items-center">
+        {/* --- CENTER AREA: Video Preview (16:9 LANDSCAPE WIDE) --- */}
+        <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-4 relative overflow-hidden">
+          <div className="relative aspect-video w-full max-w-[850px] max-h-[85vh] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex flex-col justify-center items-center">
             
             {videoSrc ? (
               <video 
                 ref={videoRef}
                 src={videoSrc}
-                className="absolute inset-0 w-full h-full object-cover opacity-60"
+                className="absolute inset-0 w-full h-full object-cover opacity-80"
                 onTimeUpdate={handleTimeUpdate}
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
@@ -469,7 +469,7 @@ function CaptionEditorContent() {
             <div className="absolute inset-0 bg-gradient-to-b from-green-950/20 to-black/80 -z-10"></div>
             
             {/* Move Words Badge */}
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-black/60 border border-white/10 px-3 py-1 rounded-full text-[10px] text-gray-300">
+            <div className="absolute top-4 left-4 bg-black/60 border border-white/10 px-3 py-1 rounded-md text-[11px] text-gray-300">
               Move words
             </div>
 
