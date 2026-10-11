@@ -1,0 +1,36 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class CaptionSegment(BaseModel):
+    start: float = Field(..., ge=0)
+    end: float = Field(..., gt=0)
+    text: str = Field(..., min_length=1)
+
+
+class CaptionGenerateRequest(BaseModel):
+    method: Literal["direct", "transliterate"] = "transliterate"
+
+
+class CaptionJobResponse(BaseModel):
+    job_id: str
+    video_id: str
+    status: Literal["queued", "processing", "completed", "failed"]
+    method: str
+    model_name: str
+    device: str
+    compute_type: str
+    attempts: int
+    progress: int = Field(..., ge=0, le=100)
+    created_at: datetime
+    updated_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    captions: list[CaptionSegment] = Field(default_factory=list)
+    error: str | None = None
+
+
+class CaptionStatusResponse(CaptionJobResponse):
+    pass

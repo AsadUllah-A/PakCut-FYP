@@ -7,6 +7,20 @@ class Settings(BaseSettings):
     supabase_url: str
     supabase_service_role_key: str
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    caption_model_name: str = "small"
+    caption_device: str = "cpu"
+    caption_compute_type: str = "int8"
+    caption_method: str = "transliterate"
+    caption_max_duration_seconds: float = 7200.0
+    caption_max_file_size_bytes: int = 524288000
+    caption_max_concurrent_jobs: int = 1
+    caption_job_timeout_seconds: int = 1800
+    caption_max_attempts: int = 3
+    caption_retry_delay_seconds: int = 30
+    caption_worker_poll_seconds: int = 5
+    caption_worker_lease_seconds: int = 2100
+    ffmpeg_binary: str = "ffmpeg"
+    ffprobe_binary: str = "ffprobe"
 
     @property
     def cors_origins_list(self) -> list[str]:

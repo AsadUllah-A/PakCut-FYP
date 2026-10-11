@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -35,6 +36,19 @@ def generate_presigned_upload_url(object_key: str, expires_in: int = 1800) -> st
     return url
 
 
+def generate_presigned_download_url(object_key: str, expires_in: int = 3600) -> str:
+    """Generate a short-lived signed URL for authorized video playback."""
+    url = s3_client.generate_presigned_url(
+        ClientMethod="get_object",
+        Params={
+            "Bucket": R2_BUCKET_NAME,
+            "Key": object_key,
+        },
+        ExpiresIn=expires_in,
+    )
+    return url
+
+
 def delete_object_from_r2(object_key: str) -> bool:
     """
     Cloudflare R2 bucket se video file delete karta hai.
@@ -48,3 +62,9 @@ def delete_object_from_r2(object_key: str) -> bool:
     except ClientError as e:
         print(f"Error deleting object from R2: {str(e)}")
         return False
+
+
+def download_object_to_file(object_key: str, destination: Path) -> None:
+    """Download an owned R2 object to a caller-managed temporary file."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    s3_client.download_file(R2_BUCKET_NAME, object_key, str(destination))

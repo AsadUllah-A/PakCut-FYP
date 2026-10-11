@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.api.dependencies import get_current_user
+from app.core.config import get_settings
+from app.schemas.caption import (
+    CaptionGenerateRequest,
+    CaptionJobResponse,
+    CaptionSegment,
+    CaptionStatusResponse,
+)
+from app.schemas.user import CurrentUser
+from app.services.caption_repository import CaptionJobRepository, DuplicateCaptionJobError
+from app.supabase import supabase
+
+router = APIRouter(prefix="/api/videos", tags=["Captions"])
+
+
+def _owned_video(video_id: str, user_id: str) -> dict[str, Any]:
+    response = (
+        supabase.table("videos")
+        .select("id, storage_path, status, file_size")
+        .eq("id", video_id)
+        .eq("user_id", user_id)
+        .single()
+        .execute()
+    )
+    if not response.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found or unauthorized.")
+    if response.data.get("status") != "uploaded":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Video upload is not complete.")
+    if not response.data.get("storage_path"):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Video storage path is missing.")
+    file_size = response.data.get("file_size")
+    if file_size is not None and file_size > get_settings().caption_max_file_size_bytes:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Video exceeds the caption size limit.")
+    return response.data
+
+
+def _response(job: dict[str, Any], segments: list[dict[str, Any]] | None = None) -> CaptionJobResponse:
+    captions = [
+        CaptionSegment(start=item["start"], end=item["end"], text=item["text"])
+        for item in (segments or [])
+    ]
+    return CaptionJobResponse(
+        job_id=str(job["id"]),
+        video_id=str(job["video_id"]),
+        status=job["status"],
+        method=job["method"],
+        model_name=job["model_name"],
+        device=job["device"],
+        compute_type=job["compute_type"],
+        attempts=job["attempts"],
+        progress=job.get("progress", 0),
+        created_at=job["created_at"],
+        updated_at=job["updated_at"],
+        started_at=job.get("started_at"),
+        completed_at=job.get("completed_at"),
+        captions=captions,
+        error=job.get("error_message"),
+    )
+
+
+@router.post("/{video_id}/captions", response_model=CaptionJobResponse, status_code=status.HTTP_202_ACCEPTED)
+async def generate_captions(
+    video_id: str,
+    payload: CaptionGenerateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CaptionJobResponse:
+    _owned_video(video_id, str(current_user.id))
+    repository = CaptionJobRepository(supabase)
+    active = repository.find_active(video_id, str(current_user.id))
+    if active:
+        return _response(active)
+    settings = get_settings()
+    try:
+        job = repository.create(
+            video_id=video_id,
+            user_id=str(current_user.id),
+            method=payload.method,
+            model_name=settings.caption_model_name,
+            device=settings.caption_device,
+            compute_type=settings.caption_compute_type,
+            max_attempts=settings.caption_max_attempts,
+        )
+    except DuplicateCaptionJobError:
+        job = repository.find_active(video_id, str(current_user.id))
+        if not job:
+            raise HTTPException(status_code=503, detail="Caption job could not be scheduled.")
+    return _response(job)
+
+
+@router.get("/{video_id}/captions", response_model=CaptionStatusResponse)
+async def get_caption_status(
+    video_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CaptionStatusResponse:
+    _owned_video(video_id, str(current_user.id))
+    repository = CaptionJobRepository(supabase)
+    job = repository.latest(video_id, str(current_user.id))
+    if not job:
+        raise HTTPException(status_code=404, detail="No caption job exists for this video.")
+    return CaptionStatusResponse(
+        **_response(job, repository.segments(job["id"])).model_dump()
+    )
