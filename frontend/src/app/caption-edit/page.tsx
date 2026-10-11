@@ -1,17 +1,83 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useRef, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { apiFetch, ApiError } from "@/lib/api/client";
 
-export default function CaptionEditPage() {
+type CaptionItem = {
+  id: string;
+  text: string;
+  start: number;
+  end: number;
+};
+
+type CaptionJobResponse = {
+  job_id: string;
+  video_id: string;
+  status: "queued" | "processing" | "completed" | "failed";
+  method: string;
+  model_name: string;
+  device: string;
+  compute_type: string;
+  attempts: number;
+  progress: number;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  captions: Array<{ start: number; end: number; text: string }>;
+  error: string | null;
+};
+
+const toFiniteNumber = (value: unknown, fallback = 0) => {
+  const numericValue = Number(value);
+  return Number.isFinite(numericValue) ? numericValue : fallback;
+};
+
+const normalizeCaptionSegments = (
+  segments: Array<{ id?: string | number | null; start?: unknown; end?: unknown; text?: unknown }> = [],
+): CaptionItem[] => {
+  return segments
+    .map((segment, index) => {
+      const start = toFiniteNumber(segment.start);
+      const end = toFiniteNumber(segment.end);
+      const text = typeof segment.text === "string" ? segment.text.trim() : "";
+
+      if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+        return null;
+      }
+
+      const candidateId =
+        segment.id !== undefined && segment.id !== null && String(segment.id).trim() !== ""
+          ? String(segment.id)
+          : `segment-${index + 1}`;
+
+      return {
+        id: candidateId,
+        text,
+        start,
+        end,
+      };
+    })
+    .filter((segment): segment is CaptionItem => segment !== null);
+};
+
+function CaptionEditorContent() {
   const router = useRouter();
-  
+  const searchParams = useSearchParams();
+  const videoId = searchParams.get("videoId");
+
   // Video and Time State
   const videoRef = useRef<HTMLVideoElement>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [videoSrc, setVideoSrc] = useState("/video.mp4"); // Fallback check
+  const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [captionError, setCaptionError] = useState<string | null>(null);
+  const [isLoadingCaptions, setIsLoadingCaptions] = useState(Boolean(videoId));
+  const [jobStatus, setJobStatus] = useState<CaptionJobResponse | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [retryRequest, setRetryRequest] = useState(0);
 
   // --- UI STATES ---
   const [activeRightTab, setActiveRightTab] = useState("Transitions"); 
@@ -32,23 +98,128 @@ export default function CaptionEditPage() {
   const [primaryColor, setPrimaryColor] = useState("#FFFFFF");
   const [emphasisColor, setEmphasisColor] = useState("#22c55e"); // PakCut green
   const [activeTransition, setActiveTransition] = useState("Fade");
+  const [captions, setCaptions] = useState<CaptionItem[]>([]);
+  const captionMethod = searchParams.get("lang") === "english" ? "direct" : "transliterate";
 
-  // --- DUMMY CAPTIONS DATA ---
-  const [captions, setCaptions] = useState([
-    { id: 1, text: "Unki tareef mein kahein kya alfaaz", start: 0, end: 3.5 },
-    { id: 2, text: "hi nahi hain jo kuch mera", start: 3.5, end: 6.0 },
-    { id: 3, text: "hai sab kuch unka unse zyada", start: 6.0, end: 9.0 },
-    { id: 4, text: "kasam se humko koi khaas hi", start: 9.0, end: 12.0 },
-    { id: 5, text: "nahi hai khayal hai bada unka", start: 12.0, end: 15.5 },
-    { id: 6, text: "unki tareef mein kahein kya alfaaz", start: 15.5, end: 19.0 },
-  ]);
+  const retryCaptionGeneration = async () => {
+    if (!videoId || isRetrying) return;
+
+    setIsRetrying(true);
+    setCaptionError(null);
+    setIsLoadingCaptions(true);
+    try {
+      await apiFetch<CaptionJobResponse>(`/api/videos/${videoId}/captions`, {
+        method: "POST",
+        body: JSON.stringify({ method: captionMethod }),
+      });
+      setRetryRequest((request) => request + 1);
+    } catch (error) {
+      setIsLoadingCaptions(false);
+      setCaptionError(
+        error instanceof ApiError
+          ? error.message
+          : "Unable to retry caption generation.",
+      );
+    } finally {
+      setIsRetrying(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!videoId) {
+      setCaptionError("No video ID was provided for this caption editor session.");
+      setIsLoadingCaptions(false);
+      setVideoSrc(null);
+      return;
+    }
+
+    let isCancelled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const stopPolling = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const loadPlaybackVideo = async () => {
+      try {
+        const data = await apiFetch<{ video_id: string; video_url: string }>(`/api/videos/${videoId}/playback-url`);
+        if (isCancelled) return;
+        if (!data?.video_url) {
+          throw new Error("Playback URL was not returned by the backend.");
+        }
+        setVideoSrc(data.video_url);
+        setVideoError(null);
+      } catch (error) {
+        if (isCancelled) return;
+        setVideoError("The uploaded video could not be loaded for this caption session.");
+        setVideoSrc(null);
+      }
+    };
+
+    const refreshJobStatus = async () => {
+      try {
+        const data = await apiFetch<CaptionJobResponse>(`/api/videos/${videoId}/captions`);
+        if (isCancelled) return;
+
+        setJobStatus(data);
+        setCaptions(normalizeCaptionSegments(data.captions));
+        setCaptionError(null);
+
+        if (data.status === "completed") {
+          stopPolling();
+          setIsLoadingCaptions(false);
+          return;
+        }
+
+        if (data.status === "failed") {
+          stopPolling();
+          setIsLoadingCaptions(false);
+          setCaptionError(data.error || "Caption generation failed. Please try again.");
+          return;
+        }
+
+        if (data.status === "queued" || data.status === "processing") {
+          setIsLoadingCaptions(true);
+          stopPolling();
+          pollTimer = setInterval(() => {
+            void refreshJobStatus();
+          }, 4000);
+          return;
+        }
+      } catch (error) {
+        if (isCancelled) return;
+
+        if (error instanceof ApiError && error.status === 404) {
+          setJobStatus(null);
+          setCaptions([]);
+          setIsLoadingCaptions(false);
+          setCaptionError("No captions generated yet for this video. Generate them from the upload flow first.");
+          stopPolling();
+          return;
+        }
+
+        setIsLoadingCaptions(false);
+        setCaptionError("Unable to load caption status for this video.");
+        stopPolling();
+      }
+    };
+
+    void loadPlaybackVideo();
+    void refreshJobStatus();
+
+    return () => {
+      isCancelled = true;
+      stopPolling();
+    };
+  }, [videoId, retryRequest]);
 
   // Handle Video Error
   const handleVideoError = () => {
-    // If local video.mp4 fails or is missing, it falls back to a reliable, accessible test video 
-    // to gracefully prevent "The element has no supported sources." error.
-    setVideoError("Falling back to standard online media preview.");
-    setVideoSrc("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4");
+    setVideoError("The uploaded video could not be loaded. Please verify the file is available and try again.");
+    setVideoSrc(null);
   };
 
   // Handle Video Time Update
@@ -68,7 +239,7 @@ export default function CaptionEditPage() {
   };
 
   // Find Active Caption for Overlay
-  const activeCaption = captions.find(c => currentTime >= c.start && currentTime <= c.end);
+  const activeCaption = captions.find((c) => currentTime >= c.start && currentTime <= c.end);
 
   const handleWordClick = (e: React.MouseEvent, word: string) => {
     e.preventDefault();
@@ -76,7 +247,7 @@ export default function CaptionEditPage() {
       visible: true,
       x: e.clientX,
       y: e.clientY,
-      word: word
+      word: word,
     });
   };
 
@@ -128,6 +299,9 @@ export default function CaptionEditPage() {
         <div className="w-[320px] bg-[#141415] border-r border-[#222] flex flex-col relative shrink-0">
           <div className="h-12 border-b border-[#222] flex items-center justify-between px-4 shrink-0">
             <span className="text-xs font-bold tracking-wider text-gray-400">CAPTIONS ({captions.length})</span>
+            {isLoadingCaptions && (
+              <span className="text-[10px] uppercase tracking-[0.2em] text-yellow-400">Generating…</span>
+            )}
             <div className="flex items-center gap-3">
               <button 
                 onClick={(e) => { e.stopPropagation(); setShowCaptionTools(!showCaptionTools); }}
@@ -142,6 +316,52 @@ export default function CaptionEditPage() {
           </div>
 
           <div className="flex-1 overflow-y-auto relative custom-scrollbar">
+            {captionError && !isLoadingCaptions && (
+              <div className="m-4 rounded border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200">
+                <p>{captionError}</p>
+                {jobStatus?.status === "failed" && (
+                  <button
+                    type="button"
+                    onClick={() => void retryCaptionGeneration()}
+                    disabled={isRetrying}
+                    className="mt-3 rounded border border-red-300/40 px-3 py-1.5 font-semibold text-red-100 hover:bg-red-300/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isRetrying ? "Retrying..." : "Retry"}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!captionError && isLoadingCaptions && captions.length === 0 && (
+              <div className="m-4 rounded border border-yellow-500/40 bg-yellow-500/10 p-3 text-xs text-yellow-200">
+                <div className="flex items-center justify-between gap-3">
+                  <span>
+                    {jobStatus?.status === "queued"
+                      ? "Caption job is queued…"
+                      : "Generating captions…"}
+                  </span>
+                  <span className="font-mono font-semibold">
+                    {Math.max(0, Math.min(100, jobStatus?.progress ?? 0))}%
+                  </span>
+                </div>
+                <div
+                  className="mt-3 h-1.5 overflow-hidden rounded-full bg-yellow-950/60"
+                  role="progressbar"
+                  aria-label="Caption generation progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.max(0, Math.min(100, jobStatus?.progress ?? 0))}
+                >
+                  <div
+                    className="h-full rounded-full bg-yellow-400 transition-[width] duration-500"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, jobStatus?.progress ?? 0))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             {showCaptionTools && (
               <div className="absolute inset-0 bg-[#141415] z-10 flex flex-col" onClick={(e) => e.stopPropagation()}>
                 <div className="p-4 border-b border-[#222] flex justify-between items-start">
@@ -229,16 +449,22 @@ export default function CaptionEditPage() {
         <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-8 relative">
           <div className="relative aspect-[9/16] h-full max-h-[70vh] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex flex-col justify-center items-center">
             
-            <video 
-              ref={videoRef}
-              src={videoSrc} 
-              className="absolute inset-0 w-full h-full object-cover opacity-60"
-              onTimeUpdate={handleTimeUpdate}
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
-              onError={handleVideoError}
-              loop
-            />
+            {videoSrc ? (
+              <video 
+                ref={videoRef}
+                src={videoSrc}
+                className="absolute inset-0 w-full h-full object-cover opacity-60"
+                onTimeUpdate={handleTimeUpdate}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onError={handleVideoError}
+                loop
+              />
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/70 text-sm text-gray-300 z-10">
+                {videoError ? "Video unavailable" : "Loading uploaded video..."}
+              </div>
+            )}
             
             <div className="absolute inset-0 bg-gradient-to-b from-green-950/20 to-black/80 -z-10"></div>
             
@@ -294,12 +520,13 @@ export default function CaptionEditPage() {
                  )}
                </button>
                <span className="font-mono tracking-wider">
-                 0:{Math.floor(currentTime).toString().padStart(2, '0')} / 0:35
+                 {Math.floor(currentTime / 60).toString().padStart(2, '0')}:{(currentTime % 60).toFixed(2).padStart(5, '0')}
+                 {videoRef.current ? ` / ${Math.floor(videoRef.current.duration || 0 / 60).toString().padStart(2, '0')}:${((videoRef.current.duration || 0) % 60).toFixed(2).padStart(5, '0')}` : ""}
                </span>
             </div>
             
             <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20 z-10">
-               <div className="h-full bg-green-500" style={{ width: `${(currentTime / 35) * 100}%` }}></div>
+               <div className="h-full bg-green-500" style={{ width: `${videoRef.current && videoRef.current.duration ? (currentTime / videoRef.current.duration) * 100 : 0}%` }}></div>
             </div>
           </div>
         </div>
@@ -560,5 +787,13 @@ export default function CaptionEditPage() {
         .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #555; }
       `}} />
     </div>
+  );
+}
+
+export default function CaptionEditPage() {
+  return (
+    <Suspense fallback={<div className="flex h-screen items-center justify-center bg-[#0e0e0f] text-gray-300">Loading caption editor…</div>}>
+      <CaptionEditorContent />
+    </Suspense>
   );
 }
