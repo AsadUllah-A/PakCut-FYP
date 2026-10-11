@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     supabase_url: str
     supabase_service_role_key: str
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
-    caption_model_name: str = "small"
+    caption_model_name: str = "medium"
     caption_device: str = "cpu"
     caption_compute_type: str = "int8"
     caption_method: str = "transliterate"

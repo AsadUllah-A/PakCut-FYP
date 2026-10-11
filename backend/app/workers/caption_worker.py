@@ -42,7 +42,7 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
         repository.update_progress(
             job["id"],
             job["worker_id"],
-            5,
+            1,
             settings.caption_worker_lease_seconds,
         )
         with TemporaryDirectory(prefix="pakcut-caption-job-") as temp_dir:
@@ -52,7 +52,7 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             repository.update_progress(
                 job["id"],
                 job["worker_id"],
-                10,
+                5,
                 settings.caption_worker_lease_seconds,
             )
             if duration > settings.caption_max_duration_seconds:
@@ -70,7 +70,7 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                 on_progress=lambda fraction: repository.update_progress(
                     job["id"],
                     job["worker_id"],
-                    10 + round(max(0.0, min(1.0, fraction)) * 85),
+                    10 + int(max(0.0, min(1.0, fraction)) * 89),
                     settings.caption_worker_lease_seconds,
                 ),
             )

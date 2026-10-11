@@ -214,18 +214,19 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     }
 
     setIsGeneratingCaptions(true);
-    setCaptionProgress(10);
+    setCaptionProgress(0);
     setCaptionStatusText("Queueing caption job...");
 
     try {
       const method = captionLang === "urdu" ? "transliterate" : "direct";
-      await apiFetch<CaptionJobResponse>(
+      const queuedJob = await apiFetch<CaptionJobResponse>(
         `/api/videos/${uploadedVideoId}/captions`,
         {
           method: "POST",
           body: JSON.stringify({ method }),
         },
       );
+      setCaptionProgress(Math.max(0, Math.min(100, queuedJob.progress)));
 
       while (true) {
         const status = await apiFetch<CaptionJobResponse>(
@@ -248,7 +249,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
             ? "Caption job queued..."
             : "Generating captions...",
         );
-        await new Promise((resolve) => setTimeout(resolve, 4000));
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       }
 
       setShowCaptionsPopup(false);

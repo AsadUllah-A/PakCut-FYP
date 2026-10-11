@@ -79,7 +79,7 @@ class FasterWhisperTranscriber:
 
     def __init__(
         self,
-        model_name: str = "small",
+        model_name: str = "medium",
         device: str = "cpu",
         compute_type: str = "int8",
         transliterator: UrduTransliterator | None = None,
