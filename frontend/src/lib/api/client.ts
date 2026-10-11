@@ -11,8 +11,12 @@ export class ApiError extends Error {
 }
 
 function getApiBaseUrl(): string {
-  const url = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
-  return url.replace(/\/$/, "");
+  const configuredUrl =
+    process.env.NEXT_PUBLIC_API_URL ||
+    process.env.NEXT_PUBLIC_BACKEND_URL ||
+    "http://127.0.0.1:8000";
+
+  return configuredUrl.replace(/\/$/, "");
 }
 
 export async function apiFetch<T>(

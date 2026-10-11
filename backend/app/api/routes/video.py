@@ -9,7 +9,11 @@ from app.schemas.video import (
     VideoUploadInitRequest,
     VideoUploadInitResponse,
 )
-from app.services.r2_service import generate_presigned_upload_url, delete_object_from_r2
+from app.services.r2_service import (
+    delete_object_from_r2,
+    generate_presigned_download_url,
+    generate_presigned_upload_url,
+)
 
 router = APIRouter(prefix="/api/videos", tags=["Videos"])
 
@@ -103,6 +107,49 @@ async def complete_video_upload(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to confirm upload completion: {str(e)}",
+        )
+
+
+@router.get("/{video_id}/playback-url", status_code=status.HTTP_200_OK)
+async def get_video_playback_url(
+    video_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Return a short-lived signed URL for this user's uploaded video."""
+    try:
+        user_id = str(current_user.id)
+        response = (
+            supabase.table("videos")
+            .select("storage_path")
+            .eq("id", video_id)
+            .eq("user_id", user_id)
+            .single()
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video not found or unauthorized.",
+            )
+
+        storage_path = response.data.get("storage_path")
+        if not storage_path:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Video storage path is missing.",
+            )
+
+        return {
+            "video_id": video_id,
+            "video_url": generate_presigned_download_url(storage_path),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate video playback URL: {str(e)}",
         )
 
 
