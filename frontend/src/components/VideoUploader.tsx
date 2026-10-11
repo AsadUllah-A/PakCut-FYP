@@ -15,7 +15,7 @@ import {
   VIDEO_INPUT_ACCEPT,
   validateVideoFile,
 } from "@/lib/video_upload";
-import { uploadVideoWorkflow, deleteVideoWorkflow } from "@/lib/api/videos";
+import { uploadVideoWorkflow } from "@/lib/api/videos";
 
 type VideoUploaderProps = {
   onFileChange?: (file: File | null) => void;
@@ -26,9 +26,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const latestRequest = useRef(0);
-  
-  // AbortController to cancel ongoing HTTP uploads immediately
-  const abortControllerRef = useRef<AbortController | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,11 +67,10 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
 
   useEffect(() => {
     if (!file) {
+      setVideoUrl(null);
       return;
     }
     const url = URL.createObjectURL(file);
-    // The preview URL is an external resource synchronized with the selected file.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setVideoUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
@@ -106,34 +102,20 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     onFileChange?.(validFile);
     setShowMainPopup(true);
 
-    // Cancel any previous active upload controller
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    abortControllerRef.current = new AbortController();
-
     try {
       setIsUploading(true);
       setUploadProgress(0);
 
-      const videoId = await uploadVideoWorkflow(
-        validFile,
-        (progressPercent) => {
-          setUploadProgress(progressPercent);
-        },
-        abortControllerRef.current.signal
-      );
+      const videoId = await uploadVideoWorkflow(validFile, (progressPercent) => {
+        setUploadProgress(progressPercent);
+      });
 
       setUploadedVideoId(videoId);
       setIsUploading(false);
       onUploadSuccess?.(videoId, "");
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        console.log("Upload aborted by user.");
-        return;
-      }
+    } catch (err: any) {
       setIsUploading(false);
-      setError(err instanceof Error ? err.message : "Failed to upload video to Cloud storage.");
+      setError(err.message || "Failed to upload video to Cloud storage.");
     }
   };
 
@@ -167,20 +149,8 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     }
   };
 
-  // PRODUCTION LEVEL CANCEL / REMOVE HANDLER
-  const handleRemove = async () => {
+  const handleRemove = () => {
     latestRequest.current += 1;
-
-    // 1. Immediately Abort ongoing fetch/XHR network upload request
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-
-    // 2. If upload was completed, clean up R2 storage & DB entry
-    const videoIdToDelete = uploadedVideoId;
-
-    // Reset local component states immediately for fast UI feedback
     setIsValidating(false);
     setIsUploading(false);
     setUploadProgress(0);
@@ -192,16 +162,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     setShowCaptionsPopup(false);
     setShowAiEditPopup(false);
     onFileChange?.(null);
-
-    // 3. Trigger async backend deletion if file was already stored
-    if (videoIdToDelete) {
-      try {
-        await deleteVideoWorkflow(videoIdToDelete);
-        console.log(`Video ${videoIdToDelete} deleted successfully from DB and Cloudflare R2.`);
-      } catch (err) {
-        console.error("Failed to delete video from cloud storage:", err);
-      }
-    }
   };
 
   const handleCheckboxChange = (option: keyof typeof editOptions) => {
@@ -218,10 +178,11 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     setShowCaptionsPopup(false);
     setShowAiEditPopup(false);
 
+    // Route to new pages
     if (mode === "captions") {
       router.push(`/caption-edit?lang=${captionLang}`);
     } else {
-      router.push("/ai-edit");
+      router.push(`/ai-edit`);
     }
   };
 
@@ -280,13 +241,8 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                   <h2 className="text-2xl font-bold text-white">Prepare Your Media</h2>
                   <p className="text-sm text-gray-400 mt-1">Select an action to perform on your uploaded video.</p>
                 </div>
-                <button
-                  onClick={handleRemove}
-                  className="text-gray-400 hover:text-red-500 transition-colors p-2 rounded-lg hover:bg-neutral-900"
-                >
-                  <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
+                <button onClick={handleRemove} className="text-gray-400 hover:text-red-500 transition-colors p-2 rounded-lg hover:bg-neutral-900">
+                  <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
                 </button>
               </div>
 
@@ -294,7 +250,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                 {videoUrl && <video src={videoUrl} controls preload="metadata" className="max-h-[35vh] w-auto max-w-full rounded-xl border border-neutral-800 shadow-lg" />}
                 <div className="w-full mt-4 px-4 max-w-lg">
                   <div className="flex justify-between text-xs text-gray-400 mb-1">
-                    <span>{isUploading ? "Uploading ..." : "Upload Complete"}</span>
+                    <span>{isUploading ? "Uploading to Cloud Storage..." : "Upload Complete"}</span>
                     <span>{uploadProgress}%</span>
                   </div>
                   <div className="w-full h-1.5 bg-neutral-800 rounded-full overflow-hidden">
@@ -303,7 +259,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                 </div>
               </div>
 
-              {/* Action Buttons as Cards */}
               <div className="p-6 border-t border-neutral-900 bg-neutral-950 flex flex-col sm:flex-row gap-6">
                 <button onClick={() => setShowCaptionsPopup(true)} disabled={isUploading} className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:border-green-500/50 transition-all group shadow-sm hover:shadow-[0_0_20px_rgba(34,197,94,0.15)] disabled:opacity-50">
                   <div className="w-12 h-12 rounded-full bg-green-500/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
