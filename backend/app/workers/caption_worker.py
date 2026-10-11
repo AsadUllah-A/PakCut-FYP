@@ -39,12 +39,22 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
     settings = get_settings()
     try:
         storage_path = repository.video_storage_path(job["video_id"])
-        repository.update_progress(job["id"], job["worker_id"], 5)
+        repository.update_progress(
+            job["id"],
+            job["worker_id"],
+            5,
+            settings.caption_worker_lease_seconds,
+        )
         with TemporaryDirectory(prefix="pakcut-caption-job-") as temp_dir:
             video_path = Path(temp_dir) / f"input{Path(storage_path).suffix}"
             download_object_to_file(storage_path, video_path)
             duration = probe_duration(video_path, settings.ffprobe_binary)
-            repository.update_progress(job["id"], job["worker_id"], 10)
+            repository.update_progress(
+                job["id"],
+                job["worker_id"],
+                10,
+                settings.caption_worker_lease_seconds,
+            )
             if duration > settings.caption_max_duration_seconds:
                 raise CaptionProcessingError("Video exceeds the caption duration limit")
             raw_segments = transcribe_video(
@@ -61,6 +71,7 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                     job["id"],
                     job["worker_id"],
                     10 + round(max(0.0, min(1.0, fraction)) * 85),
+                    settings.caption_worker_lease_seconds,
                 ),
             )
         repository.complete(
