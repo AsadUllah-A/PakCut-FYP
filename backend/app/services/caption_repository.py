@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from typing import Any
+
+class DuplicateCaptionJobError(RuntimeError):
+    """Raised when the database active-job uniqueness constraint wins a race."""
+
+
+class CaptionJobRepository:
+    def __init__(self, client: Any) -> None:
+        self.client = client
+
+    def find_active(self, video_id: str, user_id: str) -> dict[str, Any] | None:
+        response = (
+            self.client.table("caption_jobs")
+            .select("*")
+            .eq("video_id", video_id)
+            .eq("user_id", user_id)
+            .in_("status", ["queued", "processing"])
+            .limit(1)
+            .execute()
+        )
+        return response.data[0] if response.data else None
+
+    def latest(self, video_id: str, user_id: str) -> dict[str, Any] | None:
+        response = (
+            self.client.table("caption_jobs")
+            .select("*")
+            .eq("video_id", video_id)
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        return response.data[0] if response.data else None
+
+    def segments(self, job_id: str) -> list[dict[str, Any]]:
+        response = (
+            self.client.table("caption_segments")
+            .select("start_time, end_time, text, words")
+            .eq("job_id", job_id)
+            .order("segment_index")
+            .execute()
+        )
+        return [
+            {
+                "start": item["start_time"],
+                "end": item["end_time"],
+                "text": item["text"],
+                "words": item.get("words") or [],
+            }
+            for item in (response.data or [])
+        ]
+
+    def video_storage_path(self, video_id: str) -> str:
+        response = (
+            self.client.table("videos")
+            .select("storage_path")
+            .eq("id", video_id)
+            .single()
+            .execute()
+        )
+        if not response.data or not response.data.get("storage_path"):
+            raise RuntimeError("Caption source video is unavailable")
+        return response.data["storage_path"]
+
+    def create(self, **values: Any) -> dict[str, Any]:
+        try:
+            response = self.client.table("caption_jobs").insert(values).execute()
+        except Exception as exc:
+            if "caption_jobs_active_video_idx" in str(exc) or "duplicate key" in str(exc).lower():
+                raise DuplicateCaptionJobError from exc
+            raise
+        if not response.data:
+            raise RuntimeError("Caption job was not persisted")
+        return response.data[0]
+
+    def claim_next(self, worker_id: str, lease_seconds: int) -> dict[str, Any] | None:
+        response = self.client.rpc(
+            "claim_next_caption_job",
+            {"p_worker_id": worker_id, "p_lease_seconds": lease_seconds},
+        ).execute()
+        return response.data[0] if response.data else None
+
+    def complete(self, job_id: str, worker_id: str, segments: list[dict[str, Any]]) -> None:
+        self.client.rpc(
+            "complete_caption_job",
+            {
+                "p_job_id": job_id,
+                "p_worker_id": worker_id,
+                "p_segments": [
+                    {
+                        "start_time": segment["start"],
+                        "end_time": segment["end"],
+                        "text": segment["text"],
+                        "words": segment.get("words", []),
+                    }
+                    for segment in segments
+                ],
+            },
+        ).execute()
+
+    def update_progress(
+        self,
+        job_id: str,
+        worker_id: str,
+        progress: int,
+        lease_seconds: int | None = None,
+    ) -> None:
+        self.client.rpc(
+            "update_caption_job_progress",
+            {
+                "p_job_id": job_id,
+                "p_worker_id": worker_id,
+                "p_progress": max(0, min(99, progress)),
+                "p_lease_seconds": lease_seconds,
+            },
+        ).execute()
+
+    def retry_or_fail(
+        self,
+        job_id: str,
+        worker_id: str,
+        error_message: str,
+        retry_delay_seconds: int,
+    ) -> None:
+        self.client.rpc(
+            "retry_caption_job",
+            {
+                "p_job_id": job_id,
+                "p_worker_id": worker_id,
+                "p_error_message": error_message[:1000],
+                "p_retry_delay_seconds": retry_delay_seconds,
+            },
+        ).execute()

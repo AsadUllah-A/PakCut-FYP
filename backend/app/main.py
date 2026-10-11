@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.auth import router as auth_router
 from app.api.routes.video import router as videos_router
+from app.api.routes.caption import router as captions_router
 from app.core.config import get_settings
 
 
@@ -28,6 +29,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(videos_router)
+    app.include_router(captions_router)
 
     return app
 
