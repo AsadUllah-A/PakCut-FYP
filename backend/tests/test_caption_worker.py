@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app.services.caption_service import CaptionProcessingError, RawSegment
+from app.services.caption_service import CaptionProcessingError, CaptionWord, RawSegment
 from app.workers.caption_worker import process_job
 
 
@@ -31,7 +31,14 @@ class CaptionWorkerTests(unittest.TestCase):
     def test_success_persists_segments_and_cleans_temporary_file(
         self, download, _probe, transcribe
     ):
-        transcribe.return_value = [RawSegment(0.1, 1.2, "Mujhe project")]
+        transcribe.return_value = [
+            RawSegment(
+                0.1,
+                1.2,
+                "Mujhe project",
+                (CaptionWord("Mujhe", 0.1, 0.5), CaptionWord("project", 0.6, 1.2)),
+            )
+        ]
         repository = FakeRepository()
 
         process_job(
@@ -49,6 +56,10 @@ class CaptionWorkerTests(unittest.TestCase):
 
         self.assertEqual(repository.completed[0:2], ("job-1", "worker-1"))
         self.assertEqual(repository.completed[2][0]["text"], "Mujhe project")
+        self.assertEqual(
+            repository.completed[2][0]["words"][1],
+            {"word": "project", "start": 0.6, "end": 1.2},
+        )
         path = download.call_args.args[1]
         self.assertFalse(path.exists())
 

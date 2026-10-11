@@ -77,7 +77,22 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
         repository.complete(
             job["id"],
             job["worker_id"],
-            [{"start": item.start, "end": item.end, "text": item.text} for item in raw_segments],
+            [
+                {
+                    "start": round(item.start, 2),
+                    "end": round(item.end, 2),
+                    "text": item.text,
+                    "words": [
+                        {
+                            "word": word.word,
+                            "start": round(word.start, 2),
+                            "end": round(word.end, 2),
+                        }
+                        for word in item.words
+                    ],
+                }
+                for item in raw_segments
+            ],
         )
     except CaptionProcessingError as exc:
         logger.warning("Caption job processing error: %s", exc, exc_info=exc)

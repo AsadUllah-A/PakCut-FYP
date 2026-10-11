@@ -14,10 +14,18 @@ class CaptionProcessingError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class CaptionWord:
+    word: str
+    start: float
+    end: float
+
+
+@dataclass(frozen=True)
 class RawSegment:
     start: float
     end: float
     text: str
+    words: tuple[CaptionWord, ...] = ()
 
 
 class Transcriber(Protocol):
@@ -115,14 +123,32 @@ class FasterWhisperTranscriber:
                 language=language,
                 vad_filter=True,
                 beam_size=5,
-                word_timestamps=False,
+                word_timestamps=True,
             )
             for segment in segments:
                 text = str(segment.text).strip()
                 if method == "transliterate":
                     text = self.transliterator.transliterate(text)
                 if text:
-                    yield RawSegment(float(segment.start), float(segment.end), text)
+                    words: list[CaptionWord] = []
+                    for word in segment.words or ():
+                        word_text = str(word.word).strip()
+                        if method == "transliterate":
+                            word_text = self.transliterator.transliterate(word_text)
+                        if word_text:
+                            words.append(
+                                CaptionWord(
+                                    word=word_text,
+                                    start=float(word.start),
+                                    end=float(word.end),
+                                )
+                            )
+                    yield RawSegment(
+                        float(segment.start),
+                        float(segment.end),
+                        text,
+                        tuple(words),
+                    )
         except CaptionProcessingError:
             raise
         except Exception as exc:
@@ -208,7 +234,19 @@ def validate_segments(
             continue
         end = min(segment.end, duration) if duration is not None else segment.end
         if end > segment.start:
-            validated.append(RawSegment(segment.start, end, segment.text.strip()))
+            words = tuple(
+                word
+                for word in segment.words
+                if (
+                    math.isfinite(word.start)
+                    and math.isfinite(word.end)
+                    and word.start >= segment.start
+                    and word.end > word.start
+                    and word.end <= end
+                    and word.word.strip()
+                )
+            )
+            validated.append(RawSegment(segment.start, end, segment.text.strip(), words))
     return validated
 
 

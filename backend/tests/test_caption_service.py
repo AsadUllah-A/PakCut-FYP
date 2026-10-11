@@ -1,10 +1,13 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.services.caption_service import (
     CaptionProcessingError,
+    CaptionWord,
+    FasterWhisperTranscriber,
     RawSegment,
     Urdu2RomanTransliterator,
     extract_audio,
@@ -25,6 +28,41 @@ class FakeTranscriber:
 
 
 class CaptionServiceTests(unittest.TestCase):
+    def test_faster_whisper_requests_and_returns_word_timestamps(self):
+        model = unittest.mock.Mock()
+        model.transcribe.return_value = (
+            [
+                SimpleNamespace(
+                    start=0.123,
+                    end=1.987,
+                    text=" Hello world ",
+                    words=[
+                        SimpleNamespace(word=" Hello ", start=0.123, end=0.6),
+                        SimpleNamespace(word=" world ", start=0.61, end=1.987),
+                    ],
+                )
+            ],
+            None,
+        )
+        transcriber = FasterWhisperTranscriber(transliterator=unittest.mock.Mock())
+        with patch.object(transcriber, "_get_model", return_value=model):
+            result = list(transcriber.transcribe(Path("audio.wav"), "direct"))
+
+        model.transcribe.assert_called_once_with(
+            "audio.wav",
+            language=None,
+            vad_filter=True,
+            beam_size=5,
+            word_timestamps=True,
+        )
+        self.assertEqual(
+            result[0].words,
+            (
+                CaptionWord("Hello", 0.123, 0.6),
+                CaptionWord("world", 0.61, 1.987),
+            ),
+        )
+
     def test_transliterator_preserves_latin_terms(self):
         result = Urdu2RomanTransliterator().transliterate("پروجیکٹ deadline")
         self.assertIn("deadline", result)
@@ -35,12 +73,20 @@ class CaptionServiceTests(unittest.TestCase):
             [
                 RawSegment(-1, 2, "negative"),
                 RawSegment(4, 4, "empty interval"),
-                RawSegment(1, 8, "valid"),
+                RawSegment(
+                    1,
+                    8,
+                    "valid",
+                    (CaptionWord("valid", 1.2, 2.0), CaptionWord("outside", 1, 9)),
+                ),
                 RawSegment(float("nan"), 3, "nan"),
             ],
             duration=5,
         )
-        self.assertEqual(result, [RawSegment(1, 5, "valid")])
+        self.assertEqual(
+            result,
+            [RawSegment(1, 5, "valid", (CaptionWord("valid", 1.2, 2.0),))],
+        )
 
     @patch("app.services.caption_service.extract_audio")
     def test_transcribe_video_uses_temporary_audio_and_returns_valid_segments(self, extract):

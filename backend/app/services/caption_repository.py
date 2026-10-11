@@ -37,13 +37,18 @@ class CaptionJobRepository:
     def segments(self, job_id: str) -> list[dict[str, Any]]:
         response = (
             self.client.table("caption_segments")
-            .select("start_time, end_time, text")
+            .select("start_time, end_time, text, words")
             .eq("job_id", job_id)
             .order("segment_index")
             .execute()
         )
         return [
-            {"start": item["start_time"], "end": item["end_time"], "text": item["text"]}
+            {
+                "start": item["start_time"],
+                "end": item["end_time"],
+                "text": item["text"],
+                "words": item.get("words") or [],
+            }
             for item in (response.data or [])
         ]
 
@@ -88,6 +93,7 @@ class CaptionJobRepository:
                         "start_time": segment["start"],
                         "end_time": segment["end"],
                         "text": segment["text"],
+                        "words": segment.get("words", []),
                     }
                     for segment in segments
                 ],

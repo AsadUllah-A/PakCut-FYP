@@ -4,10 +4,17 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class CaptionWord(BaseModel):
+    word: str = Field(..., min_length=1)
+    start: float = Field(..., ge=0)
+    end: float = Field(..., gt=0)
+
+
 class CaptionSegment(BaseModel):
     start: float = Field(..., ge=0)
     end: float = Field(..., gt=0)
     text: str = Field(..., min_length=1)
+    words: list[CaptionWord] = Field(default_factory=list)
 
 
 class CaptionGenerateRequest(BaseModel):

@@ -20,18 +20,23 @@ video
   -> caption editor
 ```
 
-Each segment contains:
+Each segment contains text and may also contain production word-level timing:
 
 ```json
 {
   "start": 0.42,
   "end": 2.81,
-  "text": "Mujhe is project ki deadline kal submit karni hai."
+  "text": "Mujhe is project ki deadline kal submit karni hai.",
+  "words": [
+    {"word": "Mujhe", "start": 0.42, "end": 0.75},
+    {"word": "is", "start": 0.76, "end": 0.90}
+  ]
 }
 ```
 
 `start` and `end` are seconds from the beginning of the video. The frontend
-uses these times to show the correct text while the video is playing.
+uses segment times to show the correct text while the video is playing and can
+use word times for precise word highlighting.
 
 ## 2. Main techniques used
 
@@ -246,12 +251,16 @@ Whisper is called with:
 ```text
 vad_filter=True
 beam_size=5
-word_timestamps=False
+word_timestamps=True
 ```
 
 Voice activity detection helps ignore non-speech portions. Beam search
 improves decoding quality compared with a single greedy choice. The module
-stores segment timestamps, not individual word timestamps.
+requests `word_timestamps=True`, so each Whisper segment also contains a list
+of words with its own `word`, `start`, and `end` values. The worker rounds these
+values to two decimal places for the API/database payload. For Roman Urdu,
+each recognized segment and word is transliterated while its original timing is
+preserved.
 
 As Whisper yields segments, the worker converts the segment end time into a
 progress estimate between roughly 10% and 99%. This is why progress can move
@@ -300,8 +309,11 @@ segment:
 segment.start <= currentTime <= segment.end
 ```
 
-The matching segment becomes the active caption overlay. Clicking a caption
-can also seek the video to that segment's start time.
+The matching segment becomes the active caption overlay. When word timestamps
+are present, the editor can identify the active word inside that segment.
+Older records without a `words` array remain readable; the editor estimates
+word timing by dividing the segment duration equally among its words. Clicking
+a caption can also seek the video to that segment's start time.
 
 ## 4. Important backend files
 
@@ -410,7 +422,9 @@ not claim a fixed accuracy percentage.
 
 ## 8. Limitations and useful details
 
-- The system stores segment-level timestamps, not word-level timestamps.
+- The system stores segment-level and word-level timestamps. Word-level
+  timestamps are produced by Whisper and persisted in the segment's JSONB
+  `words` field.
 - Caption generation requires a readable first audio stream.
 - The default model and hardware depend on backend configuration; the UI
   wording does not determine the model.
