@@ -230,7 +230,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     return `${mins > 0 ? `${mins}m ` : ""}${secs}s`;
   };
 
-  // Production Level Caption Generation Handler with Smooth 1% - 100% Smooth Progression
+  // Accurate Backend Synchronized Caption Generation Handler
   const startCaptionGeneration = async () => {
     if (!uploadedVideoId) {
       setError("Please wait until video upload finishes.");
@@ -242,25 +242,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     setElapsedSeconds(0);
     setCaptionStatusText("Queueing caption job...");
 
-    let currentProgress = 1;
-    let targetBackendProgress = 1;
     let isCompleted = false;
-
-    // Smooth progress interpolation interval (Updates every 100ms)
-    const smoothInterval = setInterval(() => {
-      setCaptionProgress((prev) => {
-        if (isCompleted) return 100;
-
-        // Backend target real-time follow karta hai lekin jumps se bachata hai
-        if (prev < targetBackendProgress) {
-          currentProgress = prev + 1;
-        } else if (prev < 95) {
-          // Slow trickle jab tak backend update na aye
-          currentProgress = prev + 0.1;
-        }
-        return Math.min(99, Number(currentProgress.toFixed(1)));
-      });
-    }, 150);
 
     try {
       const method = captionLang === "urdu" ? "transliterate" : "direct";
@@ -277,25 +259,24 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
           `/api/videos/${uploadedVideoId}/captions`
         );
 
-        targetBackendProgress = Math.max(1, status.progress);
+        const realProgress = Math.max(1, Math.min(99, status.progress));
+        setCaptionProgress(realProgress);
 
         if (status.status === "completed") {
           isCompleted = true;
-          clearInterval(smoothInterval);
           setCaptionProgress(100);
           setCaptionStatusText("Captions generated. Opening editor...");
           break;
         }
 
         if (status.status === "failed") {
-          clearInterval(smoothInterval);
           throw new Error(status.error || "Caption generation failed.");
         }
 
         setCaptionStatusText(
           status.status === "queued"
             ? "Caption job queued..."
-            : "Transcribing & processing audio..."
+            : `Transcribing audio (${realProgress}%)...`
         );
 
         await new Promise((resolve) => setTimeout(resolve, 800));
@@ -306,7 +287,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
       setIsGeneratingCaptions(false);
       router.push(`/caption-edit?videoId=${uploadedVideoId}&lang=${captionLang}`);
     } catch (err) {
-      clearInterval(smoothInterval);
       setIsGeneratingCaptions(false);
       setError(err instanceof Error ? err.message : "Caption generation failed.");
     }
@@ -459,7 +439,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                     </div>
                     <div className="w-full h-2.5 bg-neutral-800 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-green-500 transition-all duration-150 ease-out"
+                        className="h-full bg-green-500 transition-all duration-200 ease-out"
                         style={{ width: `${captionProgress}%` }}
                       />
                     </div>

@@ -262,13 +262,16 @@ def transcribe_video(
     with tempfile.TemporaryDirectory(prefix="pakcut-caption-") as temp_dir:
         audio_path = Path(temp_dir) / "audio.wav"
         extract_audio(video_path, audio_path, ffmpeg_binary)
-        raw_segments = transcriber.transcribe(audio_path, method)
-        if on_progress is None or duration is None:
-            return validate_segments(raw_segments, duration)
+        
+        raw_segments_generator = transcriber.transcribe(audio_path, method)
 
-        def report_progress() -> Iterable[RawSegment]:
-            for segment in raw_segments:
-                on_progress(segment.end / duration)
-                yield segment
+        if on_progress is None or duration is None or duration <= 0:
+            return validate_segments(list(raw_segments_generator), duration)
 
-        return validate_segments(report_progress(), duration)
+        collected_segments: list[RawSegment] = []
+        for segment in raw_segments_generator:
+            collected_segments.append(segment)
+            fraction = min(1.0, max(0.0, segment.end / duration))
+            on_progress(fraction)
+
+        return validate_segments(collected_segments, duration)

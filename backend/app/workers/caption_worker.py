@@ -64,15 +64,13 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             if duration > settings.caption_max_duration_seconds:
                 raise CaptionProcessingError("Video exceeds the caption duration limit")
 
-            # Helper function to prevent DB spam on rapid updates
             last_reported_progress = 5
 
             def handle_progress(fraction: float) -> None:
                 nonlocal last_reported_progress
-                # Scale 0.0 - 1.0 fraction to 10% - 98% range
-                calculated_percent = 10 + int(max(0.0, min(1.0, fraction)) * 88)
+                # Scale 0.0 - 1.0 fraction to 5% - 98% range
+                calculated_percent = 5 + int(max(0.0, min(1.0, fraction)) * 93)
                 
-                # Update DB only when progress increases by at least 1%
                 if calculated_percent > last_reported_progress and calculated_percent < 100:
                     last_reported_progress = calculated_percent
                     repository.update_progress(
@@ -82,7 +80,7 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                         settings.caption_worker_lease_seconds,
                     )
 
-            # Stage 3: Real-Time Transcription Progress (10% - 98%)
+            # Stage 3: Real-Time Transcription Progress (5% - 98%)
             raw_segments = transcribe_video(
                 video_path,
                 FasterWhisperTranscriber(

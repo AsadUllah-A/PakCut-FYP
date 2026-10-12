@@ -331,12 +331,10 @@ function CaptionEditorContent() {
   const currentDisplayState = useMemo(() => {
     if (!activeCaption || activeCaption.words.length === 0) return null;
 
-    // Exact word matching using timestamps
     let activeWordIndex = activeCaption.words.findIndex(
       (w) => currentTime >= w.start && currentTime <= w.end
     );
 
-    // If current time is in a small gap between words, lock to nearest preceding word
     if (activeWordIndex === -1) {
       for (let i = activeCaption.words.length - 1; i >= 0; i--) {
         if (currentTime >= activeCaption.words[i].start) {
@@ -348,7 +346,6 @@ function CaptionEditorContent() {
 
     if (activeWordIndex === -1) activeWordIndex = 0;
 
-    // Page/Chunking calculation
     const chunkIndex = Math.floor(activeWordIndex / wordsPerPage);
     const startIndex = chunkIndex * wordsPerPage;
     const visibleWords = activeCaption.words.slice(startIndex, startIndex + wordsPerPage);
@@ -556,14 +553,14 @@ function CaptionEditorContent() {
           </div>
         </div>
 
-        {/* --- CENTER AREA: Video Preview --- */}
+        {/* --- CENTER AREA: Video Preview (UPDATED FIX) --- */}
         <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-4 relative overflow-hidden">
-          <div className="relative aspect-video w-full max-w-[850px] max-h-[85vh] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex flex-col justify-center items-center">
+          <div className="relative w-full max-w-[850px] h-[calc(100vh-260px)] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center">
             {videoSrc ? (
               <video
                 ref={videoRef}
                 src={videoSrc}
-                className="absolute inset-0 w-full h-full object-cover opacity-80"
+                className="w-full h-full object-contain"
                 onTimeUpdate={handleTimeUpdate}
                 onLoadedMetadata={handleLoadedMetadata}
                 onPlay={() => setIsPlaying(true)}
