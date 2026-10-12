@@ -51,10 +51,11 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
   const [showCaptionsPopup, setShowCaptionsPopup] = useState(false);
   const [showAiEditPopup, setShowAiEditPopup] = useState(false);
 
-  // Caption Generation Progress State
+  // Caption Generation Progress & Timer State
   const [isGeneratingCaptions, setIsGeneratingCaptions] = useState(false);
-  const [captionProgress, setCaptionProgress] = useState(0);
+  const [captionProgress, setCaptionProgress] = useState(1);
   const [captionStatusText, setCaptionStatusText] = useState("");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Selected Captions Language
   const [captionLang, setCaptionLang] = useState("urdu");
@@ -77,6 +78,19 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     { key: "audioEnhancement", label: "Audio enhancement", desc: "Cleans background noise." },
     { key: "autoReframe", label: "Auto reframe", desc: "Tracks main subject for vertical aspect ratio." },
   ];
+
+  // Live Timer Effect for Elapsed Time Calculation
+  useEffect(() => {
+    let timer: NodeJS.Timeout;
+    if (isGeneratingCaptions) {
+      timer = setInterval(() => {
+        setElapsedSeconds((prev) => prev + 1);
+      }, 1000);
+    } else {
+      setElapsedSeconds(0);
+    }
+    return () => clearInterval(timer);
+  }, [isGeneratingCaptions]);
 
   useEffect(() => {
     if (!file) return;
@@ -193,7 +207,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     setShowCaptionsPopup(false);
     setShowAiEditPopup(false);
     setIsGeneratingCaptions(false);
-    setCaptionProgress(0);
+    setCaptionProgress(1);
     onFileChange?.(null);
 
     if (videoIdToDelete) {
@@ -206,7 +220,14 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     }
   };
 
-  // Caption Generation Handler via FastAPI backend and durable job queue
+  // Format Elapsed Time (MM:SS)
+  const formatTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins > 0 ? `${mins}m ` : ""}${secs}s`;
+  };
+
+  // Production Level Caption Generation Handler with Smooth 1% - 100% Smooth Progression
   const startCaptionGeneration = async () => {
     if (!uploadedVideoId) {
       setError("Please wait until video upload finishes.");
@@ -214,48 +235,75 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     }
 
     setIsGeneratingCaptions(true);
-    setCaptionProgress(0);
+    setCaptionProgress(1);
+    setElapsedSeconds(0);
     setCaptionStatusText("Queueing caption job...");
+
+    let currentProgress = 1;
+    let targetBackendProgress = 1;
+    let isCompleted = false;
+
+    // Smooth progress interpolation interval (Updates every 100ms)
+    const smoothInterval = setInterval(() => {
+      setCaptionProgress((prev) => {
+        if (isCompleted) return 100;
+
+        // Backend target real-time follow karta hai lekin jumps se bachata hai
+        if (prev < targetBackendProgress) {
+          currentProgress = prev + 1;
+        } else if (prev < 95) {
+          // Slow trickle jab tak backend update na aye
+          currentProgress = prev + 0.1;
+        }
+        return Math.min(99, Number(currentProgress.toFixed(1)));
+      });
+    }, 150);
 
     try {
       const method = captionLang === "urdu" ? "transliterate" : "direct";
-      const queuedJob = await apiFetch<CaptionJobResponse>(
+      await apiFetch<CaptionJobResponse>(
         `/api/videos/${uploadedVideoId}/captions`,
         {
           method: "POST",
           body: JSON.stringify({ method }),
-        },
+        }
       );
-      setCaptionProgress(Math.max(0, Math.min(100, queuedJob.progress)));
 
-      while (true) {
+      while (!isCompleted) {
         const status = await apiFetch<CaptionJobResponse>(
-          `/api/videos/${uploadedVideoId}/captions`,
+          `/api/videos/${uploadedVideoId}/captions`
         );
-        setCaptionProgress(Math.max(0, Math.min(100, status.progress)));
+
+        targetBackendProgress = Math.max(1, status.progress);
 
         if (status.status === "completed") {
+          isCompleted = true;
+          clearInterval(smoothInterval);
           setCaptionProgress(100);
           setCaptionStatusText("Captions generated. Opening editor...");
           break;
         }
 
         if (status.status === "failed") {
+          clearInterval(smoothInterval);
           throw new Error(status.error || "Caption generation failed.");
         }
 
         setCaptionStatusText(
           status.status === "queued"
             ? "Caption job queued..."
-            : "Generating captions...",
+            : "Transcribing & processing audio..."
         );
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+
+        await new Promise((resolve) => setTimeout(resolve, 800));
       }
 
+      await new Promise((resolve) => setTimeout(resolve, 500));
       setShowCaptionsPopup(false);
       setIsGeneratingCaptions(false);
       router.push(`/caption-edit?videoId=${uploadedVideoId}&lang=${captionLang}`);
     } catch (err) {
+      clearInterval(smoothInterval);
       setIsGeneratingCaptions(false);
       setError(err instanceof Error ? err.message : "Caption generation failed.");
     }
@@ -358,7 +406,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
             </div>
           )}
 
-          {/* Create Captions Popup with Real-Time Progress Bar */}
+          {/* Real-Time Production Level Captions Progress Modal */}
           {showCaptionsPopup && (
             <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-xl overflow-hidden flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center p-6 border-b border-neutral-900 relative">
@@ -392,16 +440,23 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                   </div>
                 </div>
 
-                {/* Caption Progress UI */}
+                {/* Production Real-Time Progress Bar Component with Timer */}
                 {isGeneratingCaptions && (
                   <div className="bg-neutral-900/90 border border-neutral-800 p-5 rounded-xl space-y-3">
                     <div className="flex justify-between items-center text-sm text-gray-300 font-medium">
                       <span>{captionStatusText}</span>
-                      <span className="text-green-400 font-mono font-bold">{captionProgress}%</span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs text-gray-400 bg-neutral-800 px-2 py-1 rounded">
+                          Time: {formatTime(elapsedSeconds)}
+                        </span>
+                        <span className="text-green-400 font-mono font-bold">
+                          {Math.floor(captionProgress)}%
+                        </span>
+                      </div>
                     </div>
                     <div className="w-full h-2.5 bg-neutral-800 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-green-500 transition-all duration-300"
+                        className="h-full bg-green-500 transition-all duration-150 ease-out"
                         style={{ width: `${captionProgress}%` }}
                       />
                     </div>
