@@ -93,7 +93,10 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
   }, [isGeneratingCaptions]);
 
   useEffect(() => {
-    if (!file) return;
+    if (!file) {
+      setVideoUrl(null);
+      return;
+    }
     const url = URL.createObjectURL(file);
     setVideoUrl(url);
     return () => URL.revokeObjectURL(url);
