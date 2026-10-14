@@ -478,7 +478,7 @@ function CaptionEditorContent() {
 
       {/* 2. MAIN WORKSPACE */}
       <div className="flex-1 flex overflow-hidden">
-        {/* --- LEFT SIDEBAR: Captions Panel (F2, F3, F19) --- */}
+        {/* --- LEFT SIDEBAR: Captions Panel (RTL Urdu Text Fix) --- */}
         <div className="w-[320px] bg-[#141415] border-r border-[#222] flex flex-col relative shrink-0">
           <div className="h-12 border-b border-[#222] flex items-center justify-between px-4 shrink-0">
             <span className="text-xs font-bold tracking-wider text-gray-400">CAPTIONS ({captions.length})</span>
@@ -513,22 +513,24 @@ function CaptionEditorContent() {
               </div>
             )}
 
-            <div className="flex flex-col">
+            <div className="flex flex-col" dir="rtl" style={{ direction: "rtl" }}>
               {captions.map((cap, index) => {
                 const isActive = currentTime >= cap.start && currentTime <= cap.end;
                 const isSelected = selectedCaptionId === cap.id;
                 return (
-                  <div key={cap.id} onClick={() => { jumpToTime(cap.start); setSelectedCaptionId(cap.id); }} className={`border-b border-[#222] p-4 flex gap-3 cursor-pointer transition-colors group ${isSelected ? "bg-[#1a1a1b] border-l-4 border-l-green-500" : isActive ? "bg-[#141415] border-l-4 border-l-green-500/50" : "hover:bg-[#1a1a1b] border-l-4 border-l-transparent"}`}>
+                  <div key={cap.id} onClick={() => { jumpToTime(cap.start); setSelectedCaptionId(cap.id); }} className={`border-b border-[#222] p-4 flex gap-3 cursor-pointer transition-colors group ${isSelected ? "bg-[#1a1a1b] border-r-4 border-r-green-500" : isActive ? "bg-[#141415] border-r-4 border-r-green-500/50" : "hover:bg-[#1a1a1b] border-r-4 border-r-transparent"}`}>
                     <span className="text-[10px] text-gray-500 mt-1 w-3 text-right">{index + 1}</span>
-                    <div className="flex-1">
+                    <div className="flex-1 text-right">
                       {isSelected ? (
                         <textarea
+                          dir="rtl"
                           value={cap.text}
                           onChange={(e) => handleCaptionTextChange(cap.id, e.target.value)}
-                          className="w-full bg-[#222] text-white text-xs p-2 rounded focus:outline-none focus:ring-1 focus:ring-green-500 min-h-[60px]"
+                          className="w-full bg-[#222] text-white text-xs p-2 rounded focus:outline-none focus:ring-1 focus:ring-green-500 min-h-[60px] text-right"
+                          style={{ direction: "rtl" }}
                         />
                       ) : (
-                        <div className="flex flex-wrap gap-x-2 gap-y-1.5">
+                        <div className="flex flex-wrap gap-x-2 gap-y-1.5 justify-start" dir="rtl" style={{ direction: "rtl" }}>
                           {cap.words.map((wItem) => {
                             const isWordActive = currentTime >= wItem.start && currentTime <= wItem.end;
                             return (
@@ -545,7 +547,7 @@ function CaptionEditorContent() {
           </div>
         </div>
 
-        {/* --- CENTER AREA: Video Preview (F4, F5) --- */}
+        {/* --- CENTER AREA: Video Preview (RTL Urdu Canvas Fix) --- */}
         <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-4 relative overflow-hidden">
           <div ref={previewContainerRef} className="relative w-full max-w-[850px] h-[calc(100vh-260px)] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center">
             {videoSrc ? (
@@ -559,19 +561,22 @@ function CaptionEditorContent() {
               Drag text to move
             </div>
 
-            {/* LIVE PRECISE TIMED CAPTION OVERLAY (Draggable) */}
+            {/* LIVE PRECISE TIMED CAPTION OVERLAY (Draggable & RTL Direction) */}
             <div 
+              dir="rtl"
               className="absolute z-10 flex flex-col items-center cursor-move"
-              style={{ left: `${captionPosition.x}%`, top: `${captionPosition.y}%`, transform: 'translate(-50%, -50%)', width: '90%' }}
+              style={{ left: `${captionPosition.x}%`, top: `${captionPosition.y}%`, transform: 'translate(-50%, -50%)', width: '90%', direction: "rtl" }}
               onMouseDown={handleDragStart}
             >
               {currentDisplayState && (
                 <div
                   key={currentDisplayState.chunkIndex}
+                  dir="rtl"
                   className="transition-all duration-150 drop-shadow-2xl flex flex-wrap justify-center gap-x-3"
                   style={{
                     fontFamily: fontFamily, fontSize: `${textSize}px`, fontWeight: fontWeight,
                     letterSpacing: `${letterSpacing}px`, lineHeight: lineHeight, textAlign: textAlign, textTransform: textCase as any,
+                    direction: "rtl", unicodeBidi: "isolate"
                   }}
                 >
                   {currentDisplayState.visibleWords.map((wItem) => {
@@ -606,7 +611,7 @@ function CaptionEditorContent() {
           </div>
         </div>
 
-        {/* --- RIGHT SIDEBAR: Settings (F6, F7, F8, F9, F10, F11, F19) --- */}
+        {/* --- RIGHT SIDEBAR: Settings --- */}
         <div className="w-[320px] bg-[#141415] border-l border-[#222] flex flex-col shrink-0">
           <div className="flex border-b border-[#222] pt-2 px-2 shrink-0">
             {["Text", "Templates", "Transitions"].map((tab) => (
@@ -746,16 +751,14 @@ function CaptionEditorContent() {
         </div>
       </div>
 
-      {/* 3. BOTTOM TIMELINE (F12, F13, F14, F15, F16, F17, F18) */}
+      {/* 3. BOTTOM TIMELINE */}
       <div className="h-[200px] bg-[#111] border-t border-[#222] flex flex-col shrink-0">
         <div className="flex justify-between items-center px-4 py-2 border-b border-[#222] bg-[#141415]">
           <div className="flex items-center gap-6">
-            {/* F12: Add Caption Button */}
             <button onClick={handleAddCaption} className="text-xs font-semibold px-3 py-1.5 bg-[#222] hover:bg-[#333] text-green-500 rounded flex items-center gap-1.5 transition">
               <span>+</span> Caption
             </button>
             
-            {/* F14 & F15: Timing Controls for Selected Caption */}
             {selectedCaptionId && (
               <div className="flex items-center gap-4 text-[10px] text-gray-400 font-mono bg-[#1a1a1b] px-3 py-1 rounded border border-[#333]">
                 <span className="text-green-500 font-bold uppercase truncate max-w-[80px]">{selectedCaptionId}</span>
@@ -776,13 +779,11 @@ function CaptionEditorContent() {
                   />
                 </div>
                 <span>Dur <strong className="text-gray-200">{((captions.find(c => c.id === selectedCaptionId)?.end || 0) - (captions.find(c => c.id === selectedCaptionId)?.start || 0)).toFixed(1)}s</strong></span>
-                {/* F15: Delete Selected */}
                 <button onClick={() => handleDeleteCaption(selectedCaptionId)} className="ml-2 text-red-500 hover:text-red-400 font-bold" title="Delete Caption">✕</button>
               </div>
             )}
           </div>
 
-          {/* F13: Timeline Zoom Controls */}
           <div className="flex items-center gap-2">
             <button onClick={() => setTimelineZoom(z => Math.max(0.5, z - 0.2))} className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400">-</button>
             <span className="text-[10px] w-10 text-center text-gray-400">{Math.round(timelineZoom * 100)}%</span>
@@ -790,18 +791,14 @@ function CaptionEditorContent() {
           </div>
         </div>
 
-        {/* F18: Horizontal Scroll Area */}
         <div className="flex-1 overflow-x-auto relative bg-[#0a0a0a] px-4 pt-6 pb-2 custom-scrollbar">
-          {/* F16: Timeline Time Ruler */}
           <div className="flex text-[10px] text-gray-600 font-mono absolute top-1" style={{ width: `${Math.max(1000, duration * 20) * timelineZoom}px` }}>
             {Array.from({ length: Math.ceil(duration || 60) + 1 }).map((_, i) => (
               <span key={i} className="absolute" style={{ left: `${(i / (duration || 60)) * 100}%` }}>00:{i.toString().padStart(2, "0")}</span>
             ))}
           </div>
 
-          {/* F17: Caption Timeline Blocks Track */}
           <div className="mt-2 flex gap-1 relative items-center h-12 bg-[#1a1a1a] rounded" style={{ width: `${Math.max(1000, duration * 20) * timelineZoom}px` }}>
-            {/* Playhead Marker */}
             <div
               className="absolute top-0 bottom-0 w-[2px] bg-green-500 z-20 pointer-events-none shadow-[0_0_10px_#22c55e]"
               style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%` }}
@@ -821,7 +818,7 @@ function CaptionEditorContent() {
                   className={`absolute h-full border rounded-sm flex items-center px-2 cursor-pointer overflow-hidden transition-colors ${isSelected ? 'bg-green-500/30 border-green-500' : 'bg-[#1b2b1a] border-green-500/40 hover:bg-[#22c55e]/20'}`}
                   style={{ left: `${leftPos}%`, width: `${width}%` }}
                 >
-                  <span className="text-[10px] text-white truncate w-full z-10 font-mono">{cap.text}</span>
+                  <span className="text-[10px] text-white truncate w-full z-10 font-mono" dir="rtl">{cap.text}</span>
                 </div>
               );
             })}

@@ -259,8 +259,16 @@ improves decoding quality compared with a single greedy choice. The module
 requests `word_timestamps=True`, so each Whisper segment also contains a list
 of words with its own `word`, `start`, and `end` values. The worker rounds these
 values to two decimal places for the API/database payload. For Roman Urdu,
-each recognized segment and word is transliterated while its original timing is
-preserved.
+Urdu text is converted without changing Latin code-mixed terms. When word
+timestamps are available, word text is converted independently while the full
+segment caption remains authoritative, so incomplete word timestamps cannot
+drop recognized words or punctuation. The original recognized segment text is
+also retained internally until persistence; timing is preserved.
+
+Language selection is configurable with `CAPTION_LANGUAGE`. The default
+`auto` lets Whisper detect Urdu, English, or code-mixed speech. Set it to a
+Whisper language code such as `ur` only when the input is known to be
+single-language; transliteration mode does not itself force Urdu recognition.
 
 As Whisper yields segments, the worker converts the segment end time into a
 progress estimate between roughly 10% and 99%. This is why progress can move
@@ -276,7 +284,16 @@ while the model is still running.
 - empty text
 
 When the video duration is known, an end time beyond the video is clipped to
-the duration. Text is stripped before persistence.
+the duration. Segments and words are returned in audio order, invalid word
+timestamps are discarded, and text is stripped before persistence.
+
+The Roman Urdu converter is intentionally local and deterministic. The
+``urdu2roman`` 0.0.1 package previously used here performs uppercase character
+substitution and drops vowel information (for example, ``میرا نام احمد ہے``
+became ``MIRA NAM AHMD HE``), so it was not suitable as the production
+conversion path. No audio benchmark or reference transcript is bundled with
+the repository; this change therefore does not claim an ASR word-error-rate
+improvement.
 
 ### Step 8: Results are persisted
 

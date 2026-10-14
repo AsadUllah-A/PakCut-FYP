@@ -12,7 +12,7 @@ from app.core.config import get_settings
 from app.services.caption_repository import CaptionJobRepository
 from app.services.caption_service import (
     CaptionProcessingError,
-    FasterWhisperTranscriber,
+    FineTunedRomanWhisperTranscriber,
     probe_duration,
     transcribe_video,
 )
@@ -39,7 +39,7 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
     settings = get_settings()
     try:
         storage_path = repository.video_storage_path(job["video_id"])
-        
+
         # Stage 1: Job start & Download (1% - 5%)
         repository.update_progress(
             job["id"],
@@ -47,11 +47,11 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             1,
             settings.caption_worker_lease_seconds,
         )
-        
+
         with TemporaryDirectory(prefix="pakcut-caption-job-") as temp_dir:
             video_path = Path(temp_dir) / f"input{Path(storage_path).suffix}"
             download_object_to_file(storage_path, video_path)
-            
+
             # Stage 2: Probing video duration (5%)
             duration = probe_duration(video_path, settings.ffprobe_binary)
             repository.update_progress(
@@ -60,7 +60,7 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                 5,
                 settings.caption_worker_lease_seconds,
             )
-            
+
             if duration > settings.caption_max_duration_seconds:
                 raise CaptionProcessingError("Video exceeds the caption duration limit")
 
@@ -70,9 +70,14 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                 nonlocal last_reported_progress
                 # Scale 0.0 - 1.0 fraction to 5% - 98% range
                 calculated_percent = 5 + int(max(0.0, min(1.0, fraction)) * 93)
-                
+
                 if calculated_percent > last_reported_progress and calculated_percent < 100:
                     last_reported_progress = calculated_percent
+                    logger.info(
+                        "Updating progress job_id=%s progress=%d%%",
+                        job["id"],
+                        calculated_percent,
+                    )
                     repository.update_progress(
                         job["id"],
                         job["worker_id"],
@@ -80,15 +85,15 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                         settings.caption_worker_lease_seconds,
                     )
 
-            # Stage 3: Real-Time Transcription Progress (5% - 98%)
+            # Stage 3: Real-Time Whisper Medium Urdu Transcription Progress (5% - 98%)
             raw_segments = transcribe_video(
                 video_path,
-                FasterWhisperTranscriber(
-                    job["model_name"],
-                    job["device"],
-                    job["compute_type"],
+                FineTunedRomanWhisperTranscriber(
+                    model_path="medium",
+                    device=job.get("device", "cpu"),
+                    compute_type=job.get("compute_type", "int8"),
                 ),
-                method=job["method"],
+                method=job.get("method", "direct"),
                 ffmpeg_binary=settings.ffmpeg_binary,
                 duration=duration,
                 on_progress=handle_progress,

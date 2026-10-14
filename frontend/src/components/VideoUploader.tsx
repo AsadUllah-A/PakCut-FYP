@@ -245,12 +245,11 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     let isCompleted = false;
 
     try {
-      const method = captionLang === "urdu" ? "transliterate" : "direct";
       await apiFetch<CaptionJobResponse>(
         `/api/videos/${uploadedVideoId}/captions`,
         {
           method: "POST",
-          body: JSON.stringify({ method }),
+          body: JSON.stringify({ method: "direct" }),
         }
       );
 
@@ -285,7 +284,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
       await new Promise((resolve) => setTimeout(resolve, 500));
       setShowCaptionsPopup(false);
       setIsGeneratingCaptions(false);
-      router.push(`/caption-edit?videoId=${uploadedVideoId}&lang=${captionLang}`);
+      router.push(`/caption-edit?videoId=${uploadedVideoId}`);
     } catch (err) {
       setIsGeneratingCaptions(false);
       setError(err instanceof Error ? err.message : "Caption generation failed.");
@@ -372,7 +371,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                   </div>
                   <div className="text-center">
                     <span className="block font-bold text-white group-hover:text-green-500 text-lg">Create Captions</span>
-                    <span className="text-xs text-gray-400 mt-1 block">Generate Roman Urdu / English Captions</span>
+                    <span className="text-xs text-gray-400 mt-1 block">Generate Urdu Captions</span>
                   </div>
                 </button>
 
@@ -400,7 +399,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                 )}
                 <div className="w-full text-center">
                   <h2 className="text-xl font-bold text-white">Create Captions</h2>
-                  <p className="text-xs text-gray-400 mt-1">Powered by Whisper Large v3 Model</p>
+                  <p className="text-xs text-gray-400 mt-1">Powered by Whisper Medium Model</p>
                 </div>
               </div>
 
@@ -414,8 +413,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                       onChange={(e) => setCaptionLang(e.target.value)}
                       className="w-full appearance-none bg-neutral-900 border border-neutral-800 text-white rounded-xl px-4 py-4 focus:outline-none focus:border-green-500 cursor-pointer disabled:opacity-50"
                     >
-                      <option value="urdu">Roman Urdu / Urdu-English Mix</option>
-                      <option value="english">English Only</option>
+                      <option value="urdu">Urdu Only</option>
                     </select>
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-5 text-gray-400">
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
@@ -423,7 +421,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                   </div>
                 </div>
 
-                {/* Production Real-Time Progress Bar Component with Timer */}
+                {/* Progress Bar Component */}
                 {isGeneratingCaptions && (
                   <div className="bg-neutral-900/90 border border-neutral-800 p-5 rounded-xl space-y-3">
                     <div className="flex justify-between items-center text-sm text-gray-300 font-medium">

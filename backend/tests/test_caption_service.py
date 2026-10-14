@@ -63,10 +63,65 @@ class CaptionServiceTests(unittest.TestCase):
             ),
         )
 
+    def test_language_is_auto_by_default_for_code_mixed_audio(self):
+        model = unittest.mock.Mock()
+        model.transcribe.return_value = ([], None)
+        transcriber = FasterWhisperTranscriber(transliterator=unittest.mock.Mock())
+        with patch.object(transcriber, "_get_model", return_value=model):
+            list(transcriber.transcribe(Path("audio.wav"), "transliterate"))
+
+        model.transcribe.assert_called_once_with(
+            "audio.wav",
+            language=None,
+            vad_filter=True,
+            beam_size=5,
+            word_timestamps=True,
+        )
+
     def test_transliterator_preserves_latin_terms(self):
         result = Urdu2RomanTransliterator().transliterate("پروجیکٹ deadline")
         self.assertIn("deadline", result)
         self.assertTrue(result)
+
+    def test_transliterator_produces_readable_roman_urdu(self):
+        transliterator = Urdu2RomanTransliterator()
+
+        self.assertEqual(
+            transliterator.transliterate("میرا نام احمد ہے"),
+            "mera naam Ahmad hai",
+        )
+        self.assertEqual(
+            transliterator.transliterate("آپ کیسے ہیں؟"),
+            "aap kaise hain؟",
+        )
+        self.assertEqual(
+            transliterator.transliterate("میں پاکستان سے ہوں"),
+            "main Pakistan se hoon",
+        )
+
+    def test_transliterate_preserves_segment_text_when_word_timestamps_are_incomplete(self):
+        model = unittest.mock.Mock()
+        model.transcribe.return_value = (
+            [
+                SimpleNamespace(
+                    start=0,
+                    end=2,
+                    text="میرا نام احمد ہے؟",
+                    words=[
+                        SimpleNamespace(word="میرا", start=0, end=0.8),
+                        SimpleNamespace(word="نام", start=0.8, end=1.2),
+                    ],
+                )
+            ],
+            None,
+        )
+        transcriber = FasterWhisperTranscriber()
+        with patch.object(transcriber, "_get_model", return_value=model):
+            result = list(transcriber.transcribe(Path("audio.wav"), "transliterate"))
+
+        self.assertEqual(result[0].text, "mera naam Ahmad hai؟")
+        self.assertEqual([word.word for word in result[0].words], ["mera", "naam"])
+        self.assertEqual(result[0].source_text, "میرا نام احمد ہے؟")
 
     def test_validate_segments_discards_invalid_timestamps_and_clips_duration(self):
         result = validate_segments(
@@ -86,6 +141,28 @@ class CaptionServiceTests(unittest.TestCase):
         self.assertEqual(
             result,
             [RawSegment(1, 5, "valid", (CaptionWord("valid", 1.2, 2.0),))],
+        )
+
+    def test_validate_segments_returns_segments_in_audio_order(self):
+        result = validate_segments(
+            [
+                RawSegment(4, 5, "second"),
+                RawSegment(
+                    1,
+                    2,
+                    "first",
+                    (
+                        CaptionWord("late", 1.5, 1.8),
+                        CaptionWord("early", 1.1, 1.4),
+                    ),
+                ),
+            ]
+        )
+
+        self.assertEqual([segment.text for segment in result], ["first", "second"])
+        self.assertEqual(
+            [word.word for word in result[0].words],
+            ["early", "late"],
         )
 
     @patch("app.services.caption_service.extract_audio")
