@@ -68,7 +68,8 @@ export default function DashboardPage() {
       setUser(session.user);
       setAvatarError(false);
       setLoading(false);
-    });
+    }
+  );
 
     return () => {
       mounted = false;
