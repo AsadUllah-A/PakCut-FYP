@@ -92,7 +92,7 @@ export default function DashboardPage() {
 
   return (
     <div className="fixed inset-0 z-50 flex h-screen bg-black text-white font-sans overflow-hidden">
-      {/* Sidebar */}
+      {/* Sidebar  */}
       <aside className="w-64 border-r border-neutral-900 bg-black hidden md:flex flex-col justify-between">
         <div>
           {/* Logo */}
