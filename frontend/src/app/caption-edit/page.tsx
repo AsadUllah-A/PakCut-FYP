@@ -44,10 +44,6 @@ type CaptionJobResponse = {
   error: string | null;
 };
 
-type CapturableVideoElement = HTMLVideoElement & {
-  captureStream: () => MediaStream;
-};
-
 const toFiniteNumber = (value: unknown, fallback = 0) => {
   const numericValue = Number(value);
   return Number.isFinite(numericValue) ? numericValue : fallback;
@@ -382,139 +378,56 @@ function CaptionEditorContent() {
     setIsDraggingCaption(false);
   };
 
-  const downloadExport = (url: string) => {
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `pakcut-captioned-${videoId || "video"}.webm`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  };
-
-  // Export the video and the editor's caption overlay as a browser-recorded WebM.
+  // Ask the backend to burn the current editor state into a separate MP4.
   const handleExport = async () => {
-    if (exportState.status === "done" && exportState.url) {
-      downloadExport(exportState.url);
+    if (!videoId || captions.length === 0) {
+      setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
       return;
     }
 
-    const video = videoRef.current;
-    const capturableVideo = video as CapturableVideoElement | null;
-    if (!video || !videoSrc || !video.videoWidth || !video.videoHeight) {
-      setExportState({ status: "error", progress: 0, error: "The video is not ready to export yet." });
-      return;
-    }
-    if (!("MediaRecorder" in window) || !capturableVideo || typeof capturableVideo.captureStream !== "function") {
-      setExportState({ status: "error", progress: 0, error: "This browser does not support video export." });
-      return;
-    }
-
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const context = canvas.getContext("2d");
-    if (!context) {
-      setExportState({ status: "error", progress: 0, error: "Unable to prepare the video export." });
-      return;
-    }
-
-    const previousTime = video.currentTime;
-    const wasPlaying = !video.paused;
-    const canvasStream = canvas.captureStream(30);
-    const sourceStream = capturableVideo.captureStream();
-    sourceStream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
-    const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
-      .find((type) => MediaRecorder.isTypeSupported(type));
-
-    if (!mimeType) {
-      setExportState({ status: "error", progress: 0, error: "No supported video export format was found." });
-      canvasStream.getTracks().forEach((track) => track.stop());
-      return;
-    }
-
-    const chunks: Blob[] = [];
-    const recorder = new MediaRecorder(canvasStream, { mimeType });
-    let animationFrame = 0;
-    let hasStopped = false;
-    let exportFailed = false;
-
-    const drawFrame = () => {
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const active = captions.find((caption) => video.currentTime >= caption.start && video.currentTime <= caption.end);
-      if (active) {
-        let activeWordIndex = active.words.findIndex((word) => video.currentTime >= word.start && video.currentTime <= word.end);
-        if (activeWordIndex < 0) {
-          activeWordIndex = active.words.findIndex((word) => video.currentTime < word.end);
-        }
-        if (activeWordIndex < 0) activeWordIndex = active.words.length - 1;
-        const chunkIndex = Math.max(0, Math.floor(activeWordIndex / wordsPerPage));
-        const visibleWords = active.words.slice(chunkIndex * wordsPerPage, (chunkIndex + 1) * wordsPerPage);
-        const scale = canvas.width / 850;
-        const fontSize = textSize * scale;
-        context.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-        context.textAlign = "left";
-        context.textBaseline = "middle";
-        const gap = 12 * scale;
-        const wordLabels = visibleWords.map((word) => textCase === "uppercase" ? word.text.toUpperCase() : textCase === "lowercase" ? word.text.toLowerCase() : word.text);
-        const totalWidth = wordLabels.reduce((width, label) => width + context.measureText(label).width, 0) + Math.max(0, wordLabels.length - 1) * gap;
-        let x = (captionPosition.x / 100) * canvas.width - totalWidth / 2;
-        const y = (captionPosition.y / 100) * canvas.height;
-        visibleWords.forEach((word, index) => {
-          const label = wordLabels[index];
-          const wordWidth = context.measureText(label).width;
-          const isActive = word.id === active.words[activeWordIndex]?.id;
-          context.fillStyle = isActive ? emphasisColor : primaryColor;
-          context.fillText(label, x, y);
-          x += wordWidth + gap;
-        });
-      }
-
-      if (video.duration) {
-        setExportState({ status: "processing", progress: Math.min(99, Math.round((video.currentTime / video.duration) * 100)) });
-      }
-      if (!hasStopped) animationFrame = requestAnimationFrame(drawFrame);
-    };
-
-    const finishExport = () => {
-      if (hasStopped) return;
-      hasStopped = true;
-      cancelAnimationFrame(animationFrame);
-      if (recorder.state !== "inactive") recorder.stop();
-      sourceStream.getTracks().forEach((track) => track.stop());
-      canvasStream.getTracks().forEach((track) => track.stop());
-    };
-
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunks.push(event.data);
-    };
-    recorder.onerror = () => {
-      exportFailed = true;
-      finishExport();
-    };
-    recorder.onstop = () => {
-      if (exportFailed) {
-        setExportState({ status: "error", progress: 0, error: "The video export failed." });
-        return;
-      }
-      const url = URL.createObjectURL(new Blob(chunks, { type: mimeType }));
-      setExportState({ status: "done", progress: 100, url });
-      video.onended = null;
-      video.currentTime = previousTime;
-      if (wasPlaying) void video.play();
-      canvasStream.getTracks().forEach((track) => track.stop());
-    };
-    video.onended = finishExport;
-
+    setExportState({ status: "processing", progress: 0 });
     try {
-      setExportState({ status: "processing", progress: 0 });
-      video.currentTime = 0;
-      await video.play();
-      recorder.start(250);
-      drawFrame();
-    } catch {
-      finishExport();
-      video.onended = null;
-      setExportState({ status: "error", progress: 0, error: "Unable to start video export." });
+      const exportResult = await apiFetch<{ export_url: string; file_name: string }>(`/api/videos/${videoId}/export`, {
+        method: "POST",
+        body: JSON.stringify({
+          captions: captions.map((caption) => ({
+            start: caption.start,
+            end: caption.end,
+            text: caption.text,
+            words: caption.words.map((word) => ({ word: word.text, start: word.start, end: word.end })),
+          })),
+          style: {
+            font_family: fontFamily,
+            font_weight: fontWeight,
+            text_size: textSize,
+            letter_spacing: letterSpacing,
+            line_height: lineHeight,
+            text_align: textAlign,
+            text_case: textCase,
+            primary_color: primaryColor,
+            emphasis_color: emphasisColor,
+            words_per_page: wordsPerPage,
+            caption_position_x: captionPosition.x,
+            caption_position_y: captionPosition.y,
+          },
+        }),
+      });
+      if (!exportResult.export_url) {
+        throw new Error("The backend did not return a captioned video.");
+      }
+      const link = document.createElement("a");
+      link.href = exportResult.export_url;
+      link.download = exportResult.file_name || `pakcut-captioned-${videoId}.mp4`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setExportState({ status: "done", progress: 100, url: exportResult.export_url });
+    } catch (error) {
+      setExportState({
+        status: "error",
+        progress: 0,
+        error: error instanceof ApiError ? error.message : "Captioned video export failed.",
+      });
     }
   };
 
@@ -706,22 +619,39 @@ function CaptionEditorContent() {
               Drag text to move
             </div>
 
-            {/* LIVE PRECISE TIMED CAPTION OVERLAY (Draggable & RTL Direction) */}
+            {/* LIVE PRECISE TIMED CAPTION OVERLAY (Strictly Bounded Inside Video Frame) */}
             <div 
               dir="rtl"
-              className="absolute z-10 flex flex-col items-center cursor-move"
-              style={{ left: `${captionPosition.x}%`, top: `${captionPosition.y}%`, transform: 'translate(-50%, -50%)', width: '90%', direction: "rtl" }}
+              className="absolute z-10 flex flex-col items-center justify-center cursor-move select-none p-2"
+              style={{ 
+                left: `${captionPosition.x}%`, 
+                top: `${captionPosition.y}%`, 
+                transform: 'translate(-50%, -50%)', 
+                maxWidth: '90%',
+                maxHeight: '80%',
+                boxSizing: 'border-box',
+                overflow: 'hidden',
+                direction: "rtl" 
+              }}
               onMouseDown={handleDragStart}
             >
               {currentDisplayState && (
                 <div
                   key={currentDisplayState.chunkIndex}
                   dir="rtl"
-                  className="transition-all duration-150 drop-shadow-2xl flex flex-wrap justify-center gap-x-3"
+                  className="transition-all duration-150 drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 w-full text-center"
                   style={{
-                    fontFamily: fontFamily, fontSize: `${textSize}px`, fontWeight: fontWeight,
-                    letterSpacing: `${letterSpacing}px`, lineHeight: lineHeight, textAlign: textAlign, textTransform: textCase as any,
-                    direction: "rtl", unicodeBidi: "isolate"
+                    fontFamily: fontFamily, 
+                    fontSize: `${textSize}px`, 
+                    fontWeight: fontWeight,
+                    letterSpacing: `${letterSpacing}px`, 
+                    lineHeight: lineHeight, 
+                    textAlign: textAlign, 
+                    textTransform: textCase as any,
+                    wordBreak: "break-word",
+                    overflowWrap: "anywhere",
+                    direction: "rtl", 
+                    unicodeBidi: "isolate"
                   }}
                 >
                   {currentDisplayState.visibleWords.map((wItem) => {
@@ -729,7 +659,7 @@ function CaptionEditorContent() {
                     return (
                       <span key={wItem.id} style={{
                         color: isWordActive ? emphasisColor : primaryColor,
-                        transform: isWordActive ? "scale(1.12)" : "scale(1)",
+                        transform: isWordActive ? "scale(1.08)" : "scale(1)",
                         transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
                         display: "inline-block",
                         textShadow: isWordActive ? `0 0 12px ${emphasisColor}80` : "none",

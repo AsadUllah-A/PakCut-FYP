@@ -1,21 +1,44 @@
+import asyncio
 import uuid
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_current_user
+from app.core.config import get_settings
 from app.supabase import supabase  # Supabase client initialization
 from app.schemas.user import CurrentUser
 from app.schemas.video import (
+    CaptionExportRequest,
+    CaptionExportResponse,
     VideoUploadCompleteRequest,
     VideoUploadInitRequest,
     VideoUploadInitResponse,
 )
 from app.services.r2_service import (
     delete_object_from_r2,
+    download_object_to_file,
     generate_presigned_download_url,
     generate_presigned_upload_url,
+    upload_file_to_r2,
+)
+from app.services.video_export_service import (
+    VideoExportError,
+    build_ass,
+    probe_video_dimensions,
+    render_captioned_video,
 )
 
 router = APIRouter(prefix="/api/videos", tags=["Videos"])
+_export_locks: dict[str, Lock] = {}
+_export_locks_guard = Lock()
+
+
+def _export_lock(video_id: str) -> Lock:
+    with _export_locks_guard:
+        return _export_locks.setdefault(video_id, Lock())
 
 
 @router.post("/init-upload", response_model=VideoUploadInitResponse, status_code=status.HTTP_201_CREATED)
@@ -153,6 +176,82 @@ async def get_video_playback_url(
         )
 
 
+@router.post("/{video_id}/export", response_model=CaptionExportResponse)
+async def export_captioned_video(
+    video_id: str,
+    payload: CaptionExportRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CaptionExportResponse:
+    """Render the authenticated user's edited captions into a separate R2 video."""
+    user_id = str(current_user.id)
+    response = (
+        supabase.table("videos")
+        .select("id, storage_path, file_name, status")
+        .eq("id", video_id)
+        .eq("user_id", user_id)
+        .single()
+        .execute()
+    )
+    if not response.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found or unauthorized.")
+    if response.data.get("status") != "uploaded" or not response.data.get("storage_path"):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Video upload is not complete.")
+    if not payload.captions:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one caption is required for export.")
+
+    lock = _export_lock(video_id)
+    if not lock.acquire(blocking=False):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An export is already in progress for this video.")
+
+    export_key = f"users/{user_id}/videos/{video_id}/exports/captioned.mp4"
+    try:
+        def process_export() -> None:
+            with TemporaryDirectory(prefix="pakcut-export-") as temp_dir:
+                directory = Path(temp_dir)
+                suffix = Path(response.data["storage_path"]).suffix or ".video"
+                source = (directory / "source").with_suffix(suffix)
+                ass_file = directory / "captions.ass"
+                output = directory / "captioned.mp4"
+                download_object_to_file(response.data["storage_path"], source)
+                video_width, video_height = probe_video_dimensions(source, get_settings().ffprobe_binary)
+                ass_file.write_text(
+                    build_ass(payload.captions, payload.style, video_width, video_height),
+                    encoding="utf-8",
+                )
+                render_captioned_video(source, ass_file, output, get_settings().ffmpeg_binary)
+                upload_file_to_r2(output, export_key)
+
+        await asyncio.to_thread(process_export)
+        db_response = (
+            supabase.table("videos")
+            .update({"export_storage_path": export_key})
+            .eq("id", video_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+        if not db_response.data:
+            delete_object_from_r2(export_key)
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to save export metadata.")
+        return CaptionExportResponse(
+            video_id=video_id,
+            export_url=generate_presigned_download_url(
+                export_key,
+                download_name=f"pakcut-captioned-{video_id}.mp4",
+            ),
+            file_name=f"pakcut-captioned-{video_id}.mp4",
+        )
+    except HTTPException:
+        raise
+    except VideoExportError as exc:
+        delete_object_from_r2(export_key)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except Exception as exc:
+        delete_object_from_r2(export_key)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Captioned video export failed.") from exc
+    finally:
+        lock.release()
+
+
 @router.delete("/{video_id}", status_code=status.HTTP_200_OK)
 async def cancel_or_delete_video(
     video_id: str,
@@ -170,7 +269,7 @@ async def cancel_or_delete_video(
         # 1. Video record fetch karein taakay storage_path mil sakay
         video_response = (
             supabase.table("videos")
-            .select("storage_path")
+            .select("storage_path, export_storage_path")
             .eq("id", video_id)
             .eq("user_id", user_id)
             .single()
@@ -184,10 +283,13 @@ async def cancel_or_delete_video(
             )
 
         storage_path = video_response.data.get("storage_path")
+        export_storage_path = video_response.data.get("export_storage_path")
 
         # 2. Cloudflare R2 se Object delete karein (agar storage_path exist karta hai)
         if storage_path:
             delete_object_from_r2(storage_path)
+        if export_storage_path:
+            delete_object_from_r2(export_storage_path)
 
         # 3. Supabase Database se Video record delete karein
         db_delete_response = (

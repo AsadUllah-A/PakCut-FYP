@@ -36,14 +36,22 @@ def generate_presigned_upload_url(object_key: str, expires_in: int = 1800) -> st
     return url
 
 
-def generate_presigned_download_url(object_key: str, expires_in: int = 3600) -> str:
-    """Generate a short-lived signed URL for authorized video playback."""
+def generate_presigned_download_url(
+    object_key: str,
+    expires_in: int = 3600,
+    download_name: str | None = None,
+) -> str:
+    """Generate a short-lived signed URL for authorized playback or download."""
+    params = {
+        "Bucket": R2_BUCKET_NAME,
+        "Key": object_key,
+    }
+    if download_name:
+        params["ResponseContentDisposition"] = f'attachment; filename="{download_name}"'
+        params["ResponseContentType"] = "video/mp4"
     url = s3_client.generate_presigned_url(
         ClientMethod="get_object",
-        Params={
-            "Bucket": R2_BUCKET_NAME,
-            "Key": object_key,
-        },
+        Params=params,
         ExpiresIn=expires_in,
     )
     return url
@@ -68,3 +76,13 @@ def download_object_to_file(object_key: str, destination: Path) -> None:
     """Download an owned R2 object to a caller-managed temporary file."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     s3_client.download_file(R2_BUCKET_NAME, object_key, str(destination))
+
+
+def upload_file_to_r2(source: Path, object_key: str, content_type: str = "video/mp4") -> None:
+    """Upload a processed object to the caller-selected, server-derived key."""
+    s3_client.upload_file(
+        str(source),
+        R2_BUCKET_NAME,
+        object_key,
+        ExtraArgs={"ContentType": content_type},
+    )
