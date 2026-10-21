@@ -1,4 +1,3 @@
-// src/app/caption-edit/page.tsx
 "use client";
 
 import { Suspense, useState, useRef, useEffect, useMemo } from "react";
@@ -43,6 +42,10 @@ type CaptionJobResponse = {
     words?: Array<{ start: number; end: number; word: string }>;
   }>;
   error: string | null;
+};
+
+type CapturableVideoElement = HTMLVideoElement & {
+  captureStream: () => MediaStream;
 };
 
 const toFiniteNumber = (value: unknown, fallback = 0) => {
@@ -121,6 +124,12 @@ const normalizeCaptionSegments = (
     .filter((segment): segment is CaptionItem => segment !== null);
 };
 
+const formatTime = (timeInSeconds: number) => {
+  const mins = Math.floor(timeInSeconds / 60);
+  const secs = Math.floor(timeInSeconds % 60);
+  return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
+};
+
 function CaptionEditorContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -146,7 +155,7 @@ function CaptionEditorContent() {
   
   // Editor State
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
-  const [exportState, setExportState] = useState<{ status: 'idle' | 'processing' | 'done' | 'error', progress: number, url?: string }>({ status: 'idle', progress: 0 });
+  const [exportState, setExportState] = useState<{ status: 'idle' | 'processing' | 'done' | 'error', progress: number, url?: string, error?: string }>({ status: 'idle', progress: 0 });
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [captionPosition, setCaptionPosition] = useState({ x: 50, y: 80 }); // Percentages
   const [isDraggingCaption, setIsDraggingCaption] = useState(false);
@@ -298,6 +307,16 @@ function CaptionEditorContent() {
     }
   };
 
+  const togglePlay = () => {
+    if (videoRef.current) {
+      if (isPlaying) {
+        videoRef.current.pause();
+      } else {
+        videoRef.current.play().catch(() => {});
+      }
+    }
+  };
+
   const toggleMute = () => {
     if (videoRef.current) {
       const nextMuted = !isMuted;
@@ -363,18 +382,140 @@ function CaptionEditorContent() {
     setIsDraggingCaption(false);
   };
 
-  // Export Workflow (F4)
-  const handleExport = () => {
-    setExportState({ status: 'processing', progress: 0 });
-    let progress = 0;
-    const interval = setInterval(() => {
-      progress += 10;
-      setExportState({ status: 'processing', progress });
-      if (progress >= 100) {
-        clearInterval(interval);
-        setExportState({ status: 'done', progress: 100, url: videoSrc || '' });
+  const downloadExport = (url: string) => {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `pakcut-captioned-${videoId || "video"}.webm`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  // Export the video and the editor's caption overlay as a browser-recorded WebM.
+  const handleExport = async () => {
+    if (exportState.status === "done" && exportState.url) {
+      downloadExport(exportState.url);
+      return;
+    }
+
+    const video = videoRef.current;
+    const capturableVideo = video as CapturableVideoElement | null;
+    if (!video || !videoSrc || !video.videoWidth || !video.videoHeight) {
+      setExportState({ status: "error", progress: 0, error: "The video is not ready to export yet." });
+      return;
+    }
+    if (!("MediaRecorder" in window) || !capturableVideo || typeof capturableVideo.captureStream !== "function") {
+      setExportState({ status: "error", progress: 0, error: "This browser does not support video export." });
+      return;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setExportState({ status: "error", progress: 0, error: "Unable to prepare the video export." });
+      return;
+    }
+
+    const previousTime = video.currentTime;
+    const wasPlaying = !video.paused;
+    const canvasStream = canvas.captureStream(30);
+    const sourceStream = capturableVideo.captureStream();
+    sourceStream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
+    const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
+      .find((type) => MediaRecorder.isTypeSupported(type));
+
+    if (!mimeType) {
+      setExportState({ status: "error", progress: 0, error: "No supported video export format was found." });
+      canvasStream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+
+    const chunks: Blob[] = [];
+    const recorder = new MediaRecorder(canvasStream, { mimeType });
+    let animationFrame = 0;
+    let hasStopped = false;
+    let exportFailed = false;
+
+    const drawFrame = () => {
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const active = captions.find((caption) => video.currentTime >= caption.start && video.currentTime <= caption.end);
+      if (active) {
+        let activeWordIndex = active.words.findIndex((word) => video.currentTime >= word.start && video.currentTime <= word.end);
+        if (activeWordIndex < 0) {
+          activeWordIndex = active.words.findIndex((word) => video.currentTime < word.end);
+        }
+        if (activeWordIndex < 0) activeWordIndex = active.words.length - 1;
+        const chunkIndex = Math.max(0, Math.floor(activeWordIndex / wordsPerPage));
+        const visibleWords = active.words.slice(chunkIndex * wordsPerPage, (chunkIndex + 1) * wordsPerPage);
+        const scale = canvas.width / 850;
+        const fontSize = textSize * scale;
+        context.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+        context.textAlign = "left";
+        context.textBaseline = "middle";
+        const gap = 12 * scale;
+        const wordLabels = visibleWords.map((word) => textCase === "uppercase" ? word.text.toUpperCase() : textCase === "lowercase" ? word.text.toLowerCase() : word.text);
+        const totalWidth = wordLabels.reduce((width, label) => width + context.measureText(label).width, 0) + Math.max(0, wordLabels.length - 1) * gap;
+        let x = (captionPosition.x / 100) * canvas.width - totalWidth / 2;
+        const y = (captionPosition.y / 100) * canvas.height;
+        visibleWords.forEach((word, index) => {
+          const label = wordLabels[index];
+          const wordWidth = context.measureText(label).width;
+          const isActive = word.id === active.words[activeWordIndex]?.id;
+          context.fillStyle = isActive ? emphasisColor : primaryColor;
+          context.fillText(label, x, y);
+          x += wordWidth + gap;
+        });
       }
-    }, 300);
+
+      if (video.duration) {
+        setExportState({ status: "processing", progress: Math.min(99, Math.round((video.currentTime / video.duration) * 100)) });
+      }
+      if (!hasStopped) animationFrame = requestAnimationFrame(drawFrame);
+    };
+
+    const finishExport = () => {
+      if (hasStopped) return;
+      hasStopped = true;
+      cancelAnimationFrame(animationFrame);
+      if (recorder.state !== "inactive") recorder.stop();
+      sourceStream.getTracks().forEach((track) => track.stop());
+      canvasStream.getTracks().forEach((track) => track.stop());
+    };
+
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data);
+    };
+    recorder.onerror = () => {
+      exportFailed = true;
+      finishExport();
+    };
+    recorder.onstop = () => {
+      if (exportFailed) {
+        setExportState({ status: "error", progress: 0, error: "The video export failed." });
+        return;
+      }
+      const url = URL.createObjectURL(new Blob(chunks, { type: mimeType }));
+      setExportState({ status: "done", progress: 100, url });
+      video.onended = null;
+      video.currentTime = previousTime;
+      if (wasPlaying) void video.play();
+      canvasStream.getTracks().forEach((track) => track.stop());
+    };
+    video.onended = finishExport;
+
+    try {
+      setExportState({ status: "processing", progress: 0 });
+      video.currentTime = 0;
+      await video.play();
+      recorder.start(250);
+      drawFrame();
+    } catch {
+      finishExport();
+      video.onended = null;
+      setExportState({ status: "error", progress: 0, error: "Unable to start video export." });
+    }
   };
 
   // Save Preset (F10)
@@ -453,7 +594,11 @@ function CaptionEditorContent() {
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2 px-3 py-1.5 bg-green-500/10 border border-green-500/30 rounded-full text-green-500 text-xs font-medium">
             <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span> 
-            {exportState.status === 'processing' ? `Exporting ${exportState.progress}%` : 'Transcription ready'}
+            {exportState.status === 'processing'
+              ? `Exporting ${exportState.progress}%`
+              : exportState.status === 'error'
+                ? exportState.error
+                : 'Transcription ready'}
           </div>
           <button 
             onClick={handleExport}
@@ -547,11 +692,11 @@ function CaptionEditorContent() {
           </div>
         </div>
 
-        {/* --- CENTER AREA: Video Preview (RTL Urdu Canvas Fix) --- */}
+        {/* --- CENTER AREA: Video Preview & External Video Controls --- */}
         <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-4 relative overflow-hidden">
           <div ref={previewContainerRef} className="relative w-full max-w-[850px] h-[calc(100vh-260px)] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center">
             {videoSrc ? (
-              <video ref={videoRef} src={videoSrc} className="w-full h-full object-contain" onTimeUpdate={handleTimeUpdate} onLoadedMetadata={handleLoadedMetadata} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onError={handleVideoError} />
+              <video ref={videoRef} crossOrigin="anonymous" src={videoSrc} className="w-full h-full object-contain" onTimeUpdate={handleTimeUpdate} onLoadedMetadata={handleLoadedMetadata} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onError={handleVideoError} />
             ) : (
               <div className="absolute inset-0 flex items-center justify-center bg-black/70 text-sm text-gray-300 z-10">{videoError ? "Video unavailable" : "Loading uploaded video..."}</div>
             )}
@@ -594,20 +739,55 @@ function CaptionEditorContent() {
                 </div>
               )}
             </div>
+          </div>
 
-            {/* Video Controls Overlay */}
-            <div className="absolute bottom-3 left-4 right-4 flex items-center gap-3 text-white text-xs z-20 bg-black/60 px-4 py-2.5 rounded-lg backdrop-blur-md border border-neutral-800">
-              <button type="button" className="hover:text-green-500 transition-colors shrink-0" onClick={() => { if (videoRef.current) isPlaying ? videoRef.current.pause() : videoRef.current.play().catch(() => {}); }}>
-                {isPlaying ? <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" /></svg> : <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>}
-              </button>
-              <span className="font-mono text-[11px] tracking-wider shrink-0 text-gray-300">
-                {Math.floor(currentTime / 60).toString().padStart(2, "0")}:{(currentTime % 60).toFixed(0).padStart(2, "0")} / {Math.floor(duration / 60).toString().padStart(2, "0")}:{(duration % 60).toFixed(0).padStart(2, "0")}
-              </span>
-              <input type="range" min={0} max={duration || 100} step={0.1} value={currentTime} onChange={handleSeek} className="flex-1 accent-green-500 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer" />
-              <button type="button" onClick={toggleMute} className="hover:text-green-500 transition-colors shrink-0 ml-1 p-1 rounded hover:bg-white/10">
-                {isMuted ? <svg className="w-5 h-5 fill-current text-red-400" viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z" /></svg> : <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" /></svg>}
-              </button>
-            </div>
+          {/* VIDEO CONTROLLER (OUTSIDE VIDEO SCREEN) */}
+          <div className="mt-3 flex items-center gap-3 bg-[#141415] border border-[#222] px-4 py-2 rounded-full z-20 shadow-xl max-w-[850px] w-full">
+            <button
+              onClick={togglePlay}
+              className="w-8 h-8 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-white transition-colors shrink-0"
+              title={isPlaying ? "Pause" : "Play"}
+            >
+              {isPlaying ? (
+                <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                  <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
+                </svg>
+              ) : (
+                <svg className="w-3.5 h-3.5 fill-current ml-0.5" viewBox="0 0 24 24">
+                  <path d="M8 5v14l11-7z"/>
+                </svg>
+              )}
+            </button>
+
+            <span className="text-[11px] font-mono text-gray-400 shrink-0">
+              {formatTime(currentTime)} / {formatTime(duration)}
+            </span>
+
+            <input
+              type="range"
+              min={0}
+              max={duration || 100}
+              step={0.1}
+              value={currentTime}
+              onChange={handleSeek}
+              className="flex-1 accent-green-500 h-1 bg-[#28282a] rounded-lg appearance-none cursor-pointer"
+            />
+
+            <button
+              onClick={toggleMute}
+              className="w-8 h-8 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-gray-300 hover:text-white transition-colors shrink-0"
+              title={isMuted ? "Unmute" : "Mute"}
+            >
+              {isMuted ? (
+                <svg className="w-3.5 h-3.5 fill-current text-red-400" viewBox="0 0 24 24">
+                  <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>
+                </svg>
+              ) : (
+                <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                  <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+                </svg>
+              )}
+            </button>
           </div>
         </div>
 
@@ -750,7 +930,6 @@ function CaptionEditorContent() {
           </div>
         </div>
       </div>
-
       {/* 3. BOTTOM TIMELINE */}
       <div className="h-[200px] bg-[#111] border-t border-[#222] flex flex-col shrink-0">
         <div className="flex justify-between items-center px-4 py-2 border-b border-[#222] bg-[#141415]">
@@ -758,7 +937,7 @@ function CaptionEditorContent() {
             <button onClick={handleAddCaption} className="text-xs font-semibold px-3 py-1.5 bg-[#222] hover:bg-[#333] text-green-500 rounded flex items-center gap-1.5 transition">
               <span>+</span> Caption
             </button>
-            
+
             {selectedCaptionId && (
               <div className="flex items-center gap-4 text-[10px] text-gray-400 font-mono bg-[#1a1a1b] px-3 py-1 rounded border border-[#333]">
                 <span className="text-green-500 font-bold uppercase truncate max-w-[80px]">{selectedCaptionId}</span>

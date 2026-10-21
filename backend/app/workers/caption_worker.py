@@ -85,14 +85,17 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                         settings.caption_worker_lease_seconds,
                     )
 
-            # Stage 3: Real-Time Whisper Medium Urdu Transcription Progress (5% - 98%)
+            # Stage 3: Real-Time Whisper Transcription Progress (5% - 98%)
+            # Model, device, and compute_type resolve dynamically from job metadata or environment config
+            transcriber = FineTunedRomanWhisperTranscriber(
+                model_path=job.get("model_name") or settings.caption_model_name,
+                device=job.get("device") or getattr(settings, "caption_device", "cuda"),
+                compute_type=job.get("compute_type") or getattr(settings, "caption_compute_type", "float16"),
+            )
+
             raw_segments = transcribe_video(
                 video_path,
-                FineTunedRomanWhisperTranscriber(
-                    model_path="medium",
-                    device=job.get("device", "cpu"),
-                    compute_type=job.get("compute_type", "int8"),
-                ),
+                transcriber,
                 method=job.get("method", "direct"),
                 ffmpeg_binary=settings.ffmpeg_binary,
                 duration=duration,

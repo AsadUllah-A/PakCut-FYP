@@ -43,7 +43,7 @@ class Transcriber(Protocol):
 
 
 class FineTunedRomanWhisperTranscriber:
-    """Whisper Medium model implementation forcing Urdu language output with CPU non-blocking threads."""
+    """Whisper model implementation optimized for Urdu/English code-switched transcription on CPU."""
 
     _model: Any = None
     _model_key: tuple[str, str, str] | None = None
@@ -66,13 +66,16 @@ class FineTunedRomanWhisperTranscriber:
                 try:
                     from faster_whisper import WhisperModel
 
-                    logger.info(f"Loading Whisper model: {self.model_path}")
-                    # cpu_threads=4 set karne se Python event loop block nahi hota
+                    logger.info(
+                        f"Loading Whisper model: {self.model_path} on device={self.device} compute_type={self.compute_type}"
+                    )
+                    
+                    # CPU specific optimizations
                     self.__class__._model = WhisperModel(
                         self.model_path,
                         device=self.device,
                         compute_type=self.compute_type,
-                        cpu_threads=4,
+                        cpu_threads=4, # adjust based on your server's total CPU cores
                         num_workers=1,
                     )
                     self.__class__._model_key = key
@@ -91,14 +94,23 @@ class FineTunedRomanWhisperTranscriber:
         model = self._get_model()
 
         try:
-            # Urdu language force ki gayi hai + beam_size=1 and non-blocking parameters
             segments, info = model.transcribe(
                 str(audio_path),
-                language="ur",
+                language="ur", # Force phonetic Urdu decoding
                 vad_filter=True,
-                beam_size=1,
+                vad_parameters=dict(min_silence_duration_ms=500),
+                beam_size=5,
                 word_timestamps=True,
-                condition_on_previous_text=False,
+                condition_on_previous_text=True, # Context retention
+                initial_prompt=(
+                    "اردو اور انگریزی کی ملی جلی گفتگو۔ "
+                    "بولے گئے الفاظ کو جaisa suna gaya hai, "
+                    "waisa hi transcribe karo. "
+                    "English words ka Urdu mein tarjuma mat karo. "
+                    "English words ko unki pronunciation ke mutabiq Urdu script mein likho. "
+                    "Urdu words ko Urdu script mein likho. "
+                    "Do not paraphrase, summarize, correct grammar, or omit words."
+                    ),
             )
 
             for segment in segments:
@@ -124,7 +136,6 @@ class FineTunedRomanWhisperTranscriber:
                         words=tuple(words),
                         source_text=raw_text,
                     )
-                    # Har sub-segment ke end timestamp par progress fire ho rahi hai
                     if on_segment is not None:
                         on_segment(float(segment.end))
                     yield raw_seg
