@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app.core.config import get_settings
+from app.core.caption_options import SpeakingLanguage
 from app.services.caption_repository import CaptionJobRepository
 from app.services.caption_service import (
     CaptionProcessingError,
@@ -93,10 +94,19 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                 compute_type=job.get("compute_type") or getattr(settings, "caption_compute_type", "float16"),
             )
 
+            speaking_language = job.get(
+                "speaking_language", SpeakingLanguage.URDU.value
+            )
+            logger.info(
+                "Caption route selected speaking_language=%s caption_language=%s",
+                speaking_language,
+                "roman_urdu" if job.get("method") == "transliterate" else "urdu",
+            )
             raw_segments = transcribe_video(
                 video_path,
                 transcriber,
                 method=job.get("method", "direct"),
+                speaking_language=speaking_language,
                 ffmpeg_binary=settings.ffmpeg_binary,
                 duration=duration,
                 on_progress=handle_progress,

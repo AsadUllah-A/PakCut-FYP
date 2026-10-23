@@ -29,6 +29,11 @@ type CaptionJobResponse = {
   error: string | null;
 };
 
+const SPEAKING_LANGUAGES = ["urdu", "urdu_english_mix"] as const;
+const CAPTION_LANGUAGES = ["urdu", "roman_urdu"] as const;
+type SpeakingLanguage = (typeof SPEAKING_LANGUAGES)[number];
+type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
+
 export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUploaderProps) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -58,7 +63,8 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Selected Captions Language
-  const [captionLang, setCaptionLang] = useState("urdu");
+  const [speakingLanguage, setSpeakingLanguage] = useState<SpeakingLanguage>("urdu");
+  const [captionLanguage, setCaptionLanguage] = useState<CaptionLanguage>("roman_urdu");
 
   // AI Edit Options State
   const [editOptions, setEditOptions] = useState({
@@ -237,6 +243,14 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
       return;
     }
 
+    if (
+      !SPEAKING_LANGUAGES.includes(speakingLanguage) ||
+      !CAPTION_LANGUAGES.includes(captionLanguage)
+    ) {
+      setError("Select a valid speaking and caption language.");
+      return;
+    }
+
     setIsGeneratingCaptions(true);
     setCaptionProgress(1);
     setElapsedSeconds(0);
@@ -249,7 +263,10 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
         `/api/videos/${uploadedVideoId}/captions`,
         {
           method: "POST",
-          body: JSON.stringify({ method: "direct" }),
+          body: JSON.stringify({
+            speaking_language: speakingLanguage,
+            caption_language: captionLanguage,
+          }),
         }
       );
 
@@ -284,7 +301,9 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
       await new Promise((resolve) => setTimeout(resolve, 500));
       setShowCaptionsPopup(false);
       setIsGeneratingCaptions(false);
-      router.push(`/caption-edit?videoId=${uploadedVideoId}`);
+      router.push(
+        `/caption-edit?videoId=${encodeURIComponent(uploadedVideoId)}&speakingLanguage=${encodeURIComponent(speakingLanguage)}&captionLanguage=${encodeURIComponent(captionLanguage)}`
+      );
     } catch (err) {
       setIsGeneratingCaptions(false);
       setError(err instanceof Error ? err.message : "Caption generation failed.");
@@ -409,11 +428,30 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                   <div className="relative">
                     <select
                       disabled={isGeneratingCaptions}
-                      value={captionLang}
-                      onChange={(e) => setCaptionLang(e.target.value)}
+                      value={speakingLanguage}
+                      onChange={(e) => setSpeakingLanguage(e.target.value as SpeakingLanguage)}
                       className="w-full appearance-none bg-neutral-900 border border-neutral-800 text-white rounded-xl px-4 py-4 focus:outline-none focus:border-green-500 cursor-pointer disabled:opacity-50"
                     >
                       <option value="urdu">Urdu Only</option>
+                      <option value="urdu_english_mix">Urdu + English mix</option>
+                    </select>
+                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-5 text-gray-400">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-3">Caption language</label>
+                  <div className="relative">
+                    <select
+                      disabled={isGeneratingCaptions}
+                      value={captionLanguage}
+                      onChange={(e) => setCaptionLanguage(e.target.value as CaptionLanguage)}
+                      className="w-full appearance-none bg-neutral-900 border border-neutral-800 text-white rounded-xl px-4 py-4 focus:outline-none focus:border-green-500 cursor-pointer disabled:opacity-50"
+                    >
+                      <option value="urdu">Urdu</option>
+                      <option value="roman_urdu">Roman Urdu</option>
                     </select>
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-5 text-gray-400">
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>

@@ -42,7 +42,19 @@ def _owned_video(video_id: str, user_id: str) -> dict[str, Any]:
 
 def _response(job: dict[str, Any], segments: list[dict[str, Any]] | None = None) -> CaptionJobResponse:
     captions = [
-        CaptionSegment(start=item["start"], end=item["end"], text=item["text"])
+        CaptionSegment(
+            start=item["start"],
+            end=item["end"],
+            text=item["text"],
+            words=[
+                {
+                    "word": word["word"],
+                    "start": word["start"],
+                    "end": word["end"],
+                }
+                for word in (item.get("words") or [])
+            ],
+        )
         for item in (segments or [])
     ]
     return CaptionJobResponse(
@@ -81,6 +93,7 @@ async def generate_captions(
             video_id=video_id,
             user_id=str(current_user.id),
             method=payload.method,
+            speaking_language=payload.speaking_language.value,
             model_name=settings.caption_model_name,
             device=settings.caption_device,
             compute_type=settings.caption_compute_type,

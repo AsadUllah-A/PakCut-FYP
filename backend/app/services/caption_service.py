@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import math
+import os
+import json
 import subprocess
 import tempfile
 import threading
@@ -9,7 +11,149 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 
+from dotenv import load_dotenv
+
+from app.core.caption_options import CaptionLanguage, SpeakingLanguage
+
 logger = logging.getLogger(__name__)
+
+load_dotenv()
+
+
+def _contains_non_latin_letters(value: str) -> bool:
+    return any(
+        character.isalpha()
+        and not (
+            "a" <= character.lower() <= "z"
+        )
+        for character in value
+    )
+
+
+def convert_urdu_to_roman(urdu_text: str) -> str:
+    """Convert a single Urdu string for compatibility with existing callers."""
+    result = _request_aligned_roman_urdu(urdu_text, [urdu_text])
+    return result[0][1]
+
+
+def _request_aligned_roman_urdu(
+    segment_text: str,
+    urdu_words: list[str],
+) -> list[tuple[str, str]]:
+    """Return one corrected Urdu/Roman Urdu pair for each Whisper word."""
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise RuntimeError(
+            "GROQ_API_KEY is required for Roman Urdu captions. "
+            "Configure it in the backend worker environment."
+        )
+
+    try:
+        import groq
+
+        client = groq.Groq(api_key=api_key, timeout=30.0)
+        response = client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            temperature=0.1,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an expert Urdu proofreader and transliterator. "
+                        "Correct only obvious Urdu spelling errors using the full "
+                        "segment context, then transliterate each provided word into "
+                        "clean, natural, modern Roman Urdu (Latin script).\n"
+                        "Rules:\n"
+                        "1. Preserve the exact number and order of input words.\n"
+                        "2. Return exactly one object per input word.\n"
+                        "3. Keep punctuation attached to its corresponding word.\n"
+                        "4. Return ONLY valid JSON in this shape: "
+                        '{"words":[{"corrected_urdu":"...","roman_urdu":"..."}]}.\n'
+                        "5. Do not merge, split, omit, or add words. Do not include "
+                        "markdown or explanations."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {"segment": segment_text, "words": urdu_words},
+                        ensure_ascii=False,
+                    ),
+                },
+            ],
+        )
+        content = response.choices[0].message.content
+        if not content or not content.strip():
+            raise RuntimeError("Groq returned empty aligned Roman Urdu output")
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("Groq returned malformed aligned Roman Urdu JSON") from exc
+
+        items = payload.get("words") if isinstance(payload, dict) else None
+        if not isinstance(items, list) or len(items) != len(urdu_words):
+            raise RuntimeError("Groq returned an unaligned Roman Urdu word list")
+
+        result: list[tuple[str, str]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise RuntimeError("Groq returned an invalid Roman Urdu word item")
+            corrected = item.get("corrected_urdu")
+            roman = item.get("roman_urdu")
+
+            if (
+                not isinstance(corrected, str)
+                or not corrected.strip()
+                or not isinstance(roman, str)
+                or not roman.strip()
+                or any(char.isspace() for char in roman.strip())
+                or _contains_non_latin_letters(roman)
+            ):
+                raise RuntimeError("Groq returned invalid aligned Roman Urdu text")
+            result.append((corrected.strip(), roman.strip()))
+        return result
+    except ImportError:
+        logger.exception("Groq SDK is unavailable for Roman Urdu captions")
+        raise RuntimeError("Groq SDK is unavailable for Roman Urdu captions") from None
+    except groq.GroqError:
+        logger.exception("Groq Roman Urdu transliteration request failed")
+        raise RuntimeError("Groq Roman Urdu transliteration request failed") from None
+    except Exception:
+        logger.exception("Unexpected Roman Urdu transliteration failure")
+        raise
+
+
+def format_caption_text(
+    text: str,
+    caption_language: CaptionLanguage | str,
+) -> str:
+    try:
+        language = CaptionLanguage(caption_language)
+    except ValueError as exc:
+        raise ValueError(f"Unsupported caption language: {caption_language}") from exc
+
+    if language is CaptionLanguage.URDU:
+        logger.info("Caption language route selected: Urdu; Groq skipped")
+        return text
+    logger.info("Caption language route selected: Roman Urdu; using Groq")
+    return convert_urdu_to_roman(text)
+
+
+def transliterate_caption_words(
+    segment_text: str,
+    words: tuple[CaptionWord, ...],
+) -> tuple[str, tuple[CaptionWord, ...]]:
+    if not words:
+        raise RuntimeError("Roman Urdu captions require Whisper word timestamps")
+    aligned = _request_aligned_roman_urdu(
+        segment_text,
+        [word.word for word in words],
+    )
+    roman_words = tuple(
+        CaptionWord(roman, word.start, word.end)
+        for word, (_, roman) in zip(words, aligned, strict=True)
+    )
+    return " ".join(word.word for word in roman_words), roman_words
 
 
 class CaptionProcessingError(RuntimeError):
@@ -38,6 +182,8 @@ class Transcriber(Protocol):
         audio_path: Path,
         method: str,
         on_segment: Callable[[float], None] | None = None,
+        *,
+        speaking_language: SpeakingLanguage | str = SpeakingLanguage.URDU,
     ) -> Iterable[RawSegment]:
         ...
 
@@ -69,7 +215,7 @@ class FineTunedRomanWhisperTranscriber:
                     logger.info(
                         f"Loading Whisper model: {self.model_path} on device={self.device} compute_type={self.compute_type}"
                     )
-                    
+
                     # CPU specific optimizations
                     self.__class__._model = WhisperModel(
                         self.model_path,
@@ -90,6 +236,8 @@ class FineTunedRomanWhisperTranscriber:
         audio_path: Path,
         method: str = "direct",
         on_segment: Callable[[float], None] | None = None,
+        *,
+        speaking_language: SpeakingLanguage | str = SpeakingLanguage.URDU,
     ) -> Iterable[RawSegment]:
         model = self._get_model()
 
@@ -129,11 +277,18 @@ class FineTunedRomanWhisperTranscriber:
                         )
 
                 if raw_text:
+                    if method == "transliterate":
+                        caption_text, output_words = transliterate_caption_words(
+                            raw_text, tuple(words)
+                        )
+                    else:
+                        caption_text = raw_text
+                        output_words = tuple(words)
                     raw_seg = RawSegment(
                         start=float(segment.start),
                         end=float(segment.end),
-                        text=raw_text,
-                        words=tuple(words),
+                        text=caption_text,
+                        words=output_words,
                         source_text=raw_text,
                     )
                     if on_segment is not None:
@@ -142,6 +297,8 @@ class FineTunedRomanWhisperTranscriber:
 
         except CaptionProcessingError:
             raise
+        except RuntimeError as exc:
+            raise CaptionProcessingError(str(exc)) from exc
         except Exception as exc:
             raise CaptionProcessingError("Whisper caption inference failed") from exc
 
@@ -259,6 +416,7 @@ def transcribe_video(
     transcriber: Transcriber,
     *,
     method: str = "direct",
+    speaking_language: SpeakingLanguage | str = SpeakingLanguage.URDU,
     ffmpeg_binary: str = "ffmpeg",
     duration: float | None = None,
     on_progress: Callable[[float], None] | None = None,
@@ -272,8 +430,12 @@ def transcribe_video(
                 fraction = min(1.0, max(0.0, current_end_seconds / duration))
                 on_progress(fraction)
 
+        # Carry speaking_language through the pipeline; it is not yet applied to Whisper.
         raw_segments_generator = transcriber.transcribe(
-            audio_path, method, on_segment=handle_segment_end
+            audio_path,
+            method,
+            on_segment=handle_segment_end,
+            speaking_language=speaking_language,
         )
 
         collected_segments: list[RawSegment] = []

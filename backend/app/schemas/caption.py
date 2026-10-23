@@ -2,6 +2,13 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
+from pydantic import model_validator
+
+from app.core.caption_options import (
+    CaptionLanguage,
+    SpeakingLanguage,
+    resolve_caption_options,
+)
 
 
 class CaptionWord(BaseModel):
@@ -18,7 +25,21 @@ class CaptionSegment(BaseModel):
 
 
 class CaptionGenerateRequest(BaseModel):
-    method: Literal["direct", "transliterate"] = "transliterate"
+    method: Literal["direct", "transliterate"] | None = None
+    speaking_language: SpeakingLanguage = SpeakingLanguage.URDU
+    caption_language: CaptionLanguage | None = None
+
+    @model_validator(mode="after")
+    def validate_caption_options(self) -> "CaptionGenerateRequest":
+        try:
+            resolved_method, resolved_language = resolve_caption_options(
+                self.method, self.caption_language
+            )
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        self.method = resolved_method
+        self.caption_language = resolved_language
+        return self
 
 
 class CaptionJobResponse(BaseModel):

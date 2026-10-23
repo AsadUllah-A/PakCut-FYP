@@ -44,6 +44,14 @@ type CaptionJobResponse = {
   error: string | null;
 };
 
+const SPEAKING_LANGUAGES = ["urdu", "urdu_english_mix"] as const;
+const CAPTION_LANGUAGES = ["urdu", "roman_urdu"] as const;
+type SpeakingLanguage = (typeof SPEAKING_LANGUAGES)[number];
+type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
+
+const containsRtlText = (value: string) =>
+  [...value].some((character) => /[\u0590-\u08ff]/u.test(character));
+
 const toFiniteNumber = (value: unknown, fallback = 0) => {
   const numericValue = Number(value);
   return Number.isFinite(numericValue) ? numericValue : fallback;
@@ -76,13 +84,23 @@ const normalizeCaptionSegments = (
       const rawWords = text.split(/\s+/).filter(Boolean);
       let parsedWords: WordItem[] = [];
 
-      if (Array.isArray(segment.words) && segment.words.length > 0) {
-        parsedWords = segment.words
+      const hasApiWords = Array.isArray(segment.words) && segment.words.length > 0;
+      if (hasApiWords) {
+        parsedWords = (segment.words ?? [])
           .map((w, wIdx) => {
-            const wStart = toFiniteNumber(w.start, start);
-            const wEnd = toFiniteNumber(w.end, end);
+            const wStart = Number(w.start);
+            const wEnd = Number(w.end);
             const wordText = typeof w.word === "string" ? w.word.trim() : "";
-            if (!wordText) return null;
+            if (
+              !wordText ||
+              !Number.isFinite(wStart) ||
+              !Number.isFinite(wEnd) ||
+              wEnd <= wStart ||
+              wStart < start - 0.001 ||
+              wEnd > end + 0.001
+            ) {
+              return null;
+            }
             return {
               id: `${candidateId}-w-${wIdx}`,
               text: wordText,
@@ -93,7 +111,7 @@ const normalizeCaptionSegments = (
           .filter((w): w is WordItem => w !== null);
       }
 
-      if (parsedWords.length === 0 && rawWords.length > 0) {
+      if (!hasApiWords && rawWords.length > 0) {
         const totalDuration = end - start;
         const durationPerWord = totalDuration / rawWords.length;
 
@@ -176,7 +194,16 @@ function CaptionEditorContent() {
   const [activeTransition, setActiveTransition] = useState("Fade");
   const [presets, setPresets] = useState<{name: string, style: any}[]>([]);
   
-  const captionMethod = searchParams.get("lang") === "english" ? "direct" : "transliterate";
+  const speakingLanguage = (
+    SPEAKING_LANGUAGES.includes(searchParams.get("speakingLanguage") as SpeakingLanguage)
+      ? searchParams.get("speakingLanguage")
+      : "urdu"
+  ) as SpeakingLanguage;
+  const captionLanguage = (
+    CAPTION_LANGUAGES.includes(searchParams.get("captionLanguage") as CaptionLanguage)
+      ? searchParams.get("captionLanguage")
+      : "roman_urdu"
+  ) as CaptionLanguage;
 
   const retryCaptionGeneration = async () => {
     if (!videoId || isRetrying) return;
@@ -186,7 +213,10 @@ function CaptionEditorContent() {
     try {
       await apiFetch<CaptionJobResponse>(`/api/videos/${videoId}/captions`, {
         method: "POST",
-        body: JSON.stringify({ method: captionMethod }),
+        body: JSON.stringify({
+          speaking_language: speakingLanguage,
+          caption_language: captionLanguage,
+        }),
       });
       setRetryRequest((request) => request + 1);
     } catch (error) {
@@ -571,7 +601,7 @@ function CaptionEditorContent() {
               </div>
             )}
 
-            <div className="flex flex-col" dir="rtl" style={{ direction: "rtl" }}>
+            <div className="flex flex-col">
               {captions.map((cap, index) => {
                 const isActive = currentTime >= cap.start && currentTime <= cap.end;
                 const isSelected = selectedCaptionId === cap.id;
@@ -581,14 +611,18 @@ function CaptionEditorContent() {
                     <div className="flex-1 text-right">
                       {isSelected ? (
                         <textarea
-                          dir="rtl"
+                          dir={containsRtlText(cap.text) ? "rtl" : "ltr"}
                           value={cap.text}
                           onChange={(e) => handleCaptionTextChange(cap.id, e.target.value)}
                           className="w-full bg-[#222] text-white text-xs p-2 rounded focus:outline-none focus:ring-1 focus:ring-green-500 min-h-[60px] text-right"
-                          style={{ direction: "rtl" }}
+                          style={{ direction: containsRtlText(cap.text) ? "rtl" : "ltr" }}
                         />
                       ) : (
-                        <div className="flex flex-wrap gap-x-2 gap-y-1.5 justify-start" dir="rtl" style={{ direction: "rtl" }}>
+                        <div
+                          className="flex flex-wrap gap-x-2 gap-y-1.5 justify-start"
+                          dir={containsRtlText(cap.text) ? "rtl" : "ltr"}
+                          style={{ direction: containsRtlText(cap.text) ? "rtl" : "ltr" }}
+                        >
                           {cap.words.map((wItem) => {
                             const isWordActive = currentTime >= wItem.start && currentTime <= wItem.end;
                             return (
@@ -620,8 +654,8 @@ function CaptionEditorContent() {
             </div>
 
             {/* LIVE PRECISE TIMED CAPTION OVERLAY (Strictly Bounded Inside Video Frame) */}
-            <div 
-              dir="rtl"
+            <div
+              dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
               className="absolute z-10 flex flex-col items-center justify-center cursor-move select-none p-2"
               style={{ 
                 left: `${captionPosition.x}%`, 
@@ -631,14 +665,14 @@ function CaptionEditorContent() {
                 maxHeight: '80%',
                 boxSizing: 'border-box',
                 overflow: 'hidden',
-                direction: "rtl" 
+                direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"
               }}
               onMouseDown={handleDragStart}
             >
               {currentDisplayState && (
                 <div
                   key={currentDisplayState.chunkIndex}
-                  dir="rtl"
+                  dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
                   className="transition-all duration-150 drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 w-full text-center"
                   style={{
                     fontFamily: fontFamily, 
@@ -650,7 +684,7 @@ function CaptionEditorContent() {
                     textTransform: textCase as any,
                     wordBreak: "break-word",
                     overflowWrap: "anywhere",
-                    direction: "rtl", 
+                    direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
                     unicodeBidi: "isolate"
                   }}
                 >

@@ -22,6 +22,12 @@ class VideoExportError(RuntimeError):
     """Raised when a captioned video cannot be rendered."""
 
 
+_TIMING_EPSILON = 0.001
+
+
+def _is_rtl_text(value: str) -> bool:
+    return any("\u0590" <= char <= "\u08ff" for char in value)
+
 def _ass_time(seconds: float) -> str:
     seconds = max(0.0, seconds)
     hours = int(seconds // 3600)
@@ -113,7 +119,19 @@ def build_ass(
         if not math.isfinite(segment.start) or not math.isfinite(segment.end) or segment.end <= segment.start:
             raise VideoExportError("Caption timing is invalid")
         
-        words = [word for word in segment.words if segment.start <= word.start < word.end <= segment.end]
+        words = []
+        for word in segment.words:
+            if (
+                not math.isfinite(word.start)
+                or not math.isfinite(word.end)
+                or word.end <= word.start
+                or word.start < segment.start - _TIMING_EPSILON
+                or word.end > segment.end + _TIMING_EPSILON
+                or not word.word.strip()
+            ):
+                raise VideoExportError("Caption word timing is invalid")
+            words.append(word)
+        words.sort(key=lambda item: (item.start, item.end))
         
         if words:
             for chunk_start in range(0, len(words), style.words_per_page):
@@ -126,9 +144,10 @@ def build_ass(
                         for index, label in enumerate(labels)
                     ]
                     
-                    # FIX: \u200f (Right-To-Left Mark) ensures proper Urdu word order rendering in libass
-                    rtl_mark = "\u200f"
-                    line_text = rtl_mark + " ".join(reversed(highlighted))
+                    if _is_rtl_text(" ".join(word.word for word in chunk)):
+                        line_text = "\u200f" + " ".join(reversed(highlighted))
+                    else:
+                        line_text = " ".join(highlighted)
                     
                     lines.append(
                         _dialogue(
@@ -146,7 +165,12 @@ def build_ass(
                 _dialogue(
                     segment.start,
                     segment.end,
-                    "\u200f" + _ass_text(_display_text(segment.text, style.text_case)),
+                    (
+                        "\u200f"
+                        if _is_rtl_text(segment.text)
+                        else ""
+                    )
+                    + _ass_text(_display_text(segment.text, style.text_case)),
                     style,
                     primary,
                     video_width,

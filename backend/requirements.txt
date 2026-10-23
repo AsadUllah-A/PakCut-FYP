@@ -11,5 +11,5 @@ faster-whisper==1.2.1
 # faster-whisper 1.2.1 uses the metadata_errors argument removed in PyAV  13+.
 av>=11,<13
 urdu2roman==0.0.1
-
+groq>=0.13.0,<1.0.0
 

@@ -21,9 +21,12 @@ class FakeTranscriber:
     def __init__(self, segments):
         self.segments = segments
 
-    def transcribe(self, audio_path, method):
+    def transcribe(
+        self, audio_path, method, on_segment=None, *, speaking_language="urdu"
+    ):
         self.audio_path = audio_path
         self.method = method
+        self.speaking_language = speaking_language
         return self.segments
 
 
