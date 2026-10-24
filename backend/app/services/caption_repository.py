@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 class DuplicateCaptionJobError(RuntimeError):
@@ -30,6 +31,35 @@ class CaptionJobRepository:
             .eq("user_id", user_id)
             .order("created_at", desc=True)
             .limit(1)
+            .execute()
+        )
+        return response.data[0] if response.data else None
+
+    def get_job_status(self, job_id: str) -> str | None:
+        response = (
+            self.client.table("caption_jobs")
+            .select("status")
+            .eq("id", job_id)
+            .limit(1)
+            .execute()
+        )
+        return response.data[0]["status"] if response.data else None
+
+    def cancel_job(self, job_id: str, user_id: str) -> dict[str, Any] | None:
+        response = (
+            self.client.table("caption_jobs")
+            .update(
+                {
+                    "status": "cancelled",
+                    "error_message": None,
+                    "lease_expires_at": None,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            .eq("id", job_id)
+            .eq("user_id", user_id)
+            .in_("status", ["queued", "processing"])
+            .select("*")
             .execute()
         )
         return response.data[0] if response.data else None

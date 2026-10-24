@@ -209,6 +209,9 @@ class FakeQuery:
     def in_(self, *_args):
         return self
 
+    def update(self, *_args):
+        return self
+
     def order(self, *_args, **_kwargs):
         return self
 
@@ -266,6 +269,19 @@ class CaptionRepositoryTests(unittest.TestCase):
                 "p_progress": 99,
                 "p_lease_seconds": 2100,
             },
+        )
+
+    def test_get_job_status_returns_current_status(self):
+        repository = CaptionJobRepository(FakeClient([{"status": "processing"}]))
+        self.assertEqual(repository.get_job_status("job-1"), "processing")
+
+    def test_cancel_job_updates_only_owned_active_job(self):
+        client = FakeClient([{"id": "job-1", "status": "cancelled"}])
+        repository = CaptionJobRepository(client)
+
+        self.assertEqual(
+            repository.cancel_job("job-1", "user-1"),
+            {"id": "job-1", "status": "cancelled"},
         )
 
 

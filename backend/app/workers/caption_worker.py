@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.caption_options import SpeakingLanguage
 from app.services.caption_repository import CaptionJobRepository
 from app.services.caption_service import (
+    CaptionCancelledError,
     CaptionProcessingError,
     FineTunedRomanWhisperTranscriber,
     probe_duration,
@@ -41,7 +42,6 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
     try:
         storage_path = repository.video_storage_path(job["video_id"])
 
-        # Stage 1: Job start & Download (1% - 5%)
         repository.update_progress(
             job["id"],
             job["worker_id"],
@@ -49,11 +49,18 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             settings.caption_worker_lease_seconds,
         )
 
+        def check_cancelled() -> bool:
+            status = repository.get_job_status(job["id"])
+            return status == "cancelled"
+
         with TemporaryDirectory(prefix="pakcut-caption-job-") as temp_dir:
             video_path = Path(temp_dir) / f"input{Path(storage_path).suffix}"
             download_object_to_file(storage_path, video_path)
 
-            # Stage 2: Probing video duration (5%)
+            if check_cancelled():
+                logger.info("Job %s cancelled during video download.", job["id"])
+                return
+
             duration = probe_duration(video_path, settings.ffprobe_binary)
             repository.update_progress(
                 job["id"],
@@ -69,7 +76,9 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
 
             def handle_progress(fraction: float) -> None:
                 nonlocal last_reported_progress
-                # Scale 0.0 - 1.0 fraction to 5% - 98% range
+                if check_cancelled():
+                    raise RuntimeError("Job cancelled by user")
+
                 calculated_percent = 5 + int(max(0.0, min(1.0, fraction)) * 93)
 
                 if calculated_percent > last_reported_progress and calculated_percent < 100:
@@ -86,8 +95,6 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                         settings.caption_worker_lease_seconds,
                     )
 
-            # Stage 3: Real-Time Whisper Transcription Progress (5% - 98%)
-            # Model, device, and compute_type resolve dynamically from job metadata or environment config
             transcriber = FineTunedRomanWhisperTranscriber(
                 model_path=job.get("model_name") or settings.caption_model_name,
                 device=job.get("device") or getattr(settings, "caption_device", "cuda"),
@@ -97,11 +104,6 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             speaking_language = job.get(
                 "speaking_language", SpeakingLanguage.URDU.value
             )
-            logger.info(
-                "Caption route selected speaking_language=%s caption_language=%s",
-                speaking_language,
-                "roman_urdu" if job.get("method") == "transliterate" else "urdu",
-            )
             raw_segments = transcribe_video(
                 video_path,
                 transcriber,
@@ -110,9 +112,13 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                 ffmpeg_binary=settings.ffmpeg_binary,
                 duration=duration,
                 on_progress=handle_progress,
+                check_cancelled=check_cancelled,
             )
 
-        # Stage 4: Mark as complete (100%)
+        if check_cancelled():
+            logger.info("Job %s was cancelled, skipping completion.", job["id"])
+            return
+
         repository.complete(
             job["id"],
             job["worker_id"],
@@ -133,24 +139,31 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                 for item in raw_segments
             ],
         )
-    except CaptionProcessingError as exc:
-        logger.warning("Caption job processing error: %s", exc, exc_info=exc)
+    except Exception as exc:
+        try:
+            current_status = repository.get_job_status(job["id"])
+        except Exception:
+            logger.exception(
+                "Could not read caption job status while handling job error job_id=%s",
+                job["id"],
+            )
+            current_status = None
+
+        if current_status == "cancelled" or isinstance(exc, CaptionCancelledError):
+            logger.info("Job %s stopped due to cancellation.", job["id"])
+            return
+
+        if isinstance(exc, CaptionProcessingError):
+            logger.warning("Caption job processing error: %s", exc, exc_info=exc)
+            error_msg = str(exc)
+        else:
+            logger.exception("Caption job failed unexpectedly job_id=%s", job["id"])
+            error_msg = "Failed to generate caption. Please try again."
+
         repository.retry_or_fail(
             job["id"],
             job["worker_id"],
-            str(exc),
-            settings.caption_retry_delay_seconds,
-        )
-    except Exception:
-        logger.exception(
-            "Caption job failed unexpectedly job_id=%s worker_id=%s",
-            job["id"],
-            job["worker_id"],
-        )
-        repository.retry_or_fail(
-            job["id"],
-            job["worker_id"],
-            "Caption processing failed",
+            error_msg,
             settings.caption_retry_delay_seconds,
         )
 

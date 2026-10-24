@@ -23,7 +23,7 @@ type CaptionItem = {
 type CaptionJobResponse = {
   job_id: string;
   video_id: string;
-  status: "queued" | "processing" | "completed" | "failed";
+  status: "queued" | "processing" | "completed" | "failed" | "cancelled";
   method: string;
   model_name: string;
   device: string;
@@ -270,6 +270,12 @@ function CaptionEditorContent() {
           stopPolling();
           setIsLoadingCaptions(false);
           setCaptionError(data.error || "Caption generation failed. Please try again.");
+          return;
+        }
+        if (data.status === "cancelled") {
+          stopPolling();
+          setIsLoadingCaptions(false);
+          setCaptionError("Caption generation was cancelled.");
           return;
         }
         if (data.status === "queued" || data.status === "processing") {

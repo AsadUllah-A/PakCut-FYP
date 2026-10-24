@@ -10,6 +10,10 @@ class FakeRepository:
         self.completed = None
         self.retried = None
         self.progress = []
+        self.status = "processing"
+
+    def get_job_status(self, _job_id):
+        return self.status
 
     def video_storage_path(self, _video_id):
         return "users/user/videos/video.mp4"
@@ -84,6 +88,24 @@ class CaptionWorkerTests(unittest.TestCase):
         )
 
         self.assertEqual(repository.retried[0:3], ("job-1", "worker-1", "no audio"))
+
+    @patch("app.workers.caption_worker.transcribe_video")
+    @patch("app.workers.caption_worker.probe_duration", return_value=2.0)
+    @patch("app.workers.caption_worker.download_object_to_file")
+    def test_cancelled_job_is_not_retried_or_completed(
+        self, _download, _probe, transcribe
+    ):
+        repository = FakeRepository()
+        repository.status = "cancelled"
+        transcribe.side_effect = RuntimeError("should not affect cancelled job")
+
+        process_job(
+            {"id": "job-1", "video_id": "video-1", "worker_id": "worker-1"},
+            repository,
+        )
+
+        self.assertIsNone(repository.completed)
+        self.assertIsNone(repository.retried)
 
 
 if __name__ == "__main__":

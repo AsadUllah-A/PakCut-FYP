@@ -119,3 +119,29 @@ async def get_caption_status(
     return CaptionStatusResponse(
         **_response(job, repository.segments(job["id"])).model_dump()
     )
+
+
+@router.post("/{video_id}/captions/cancel", status_code=status.HTTP_200_OK)
+async def cancel_caption_job(
+    video_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _owned_video(video_id, str(current_user.id))
+    repository = CaptionJobRepository(supabase)
+    active_job = repository.find_active(video_id, str(current_user.id))
+    if not active_job:
+        latest_job = repository.latest(video_id, str(current_user.id))
+        if not latest_job:
+            raise HTTPException(status_code=404, detail="No caption job found to cancel.")
+        if latest_job["status"] == "cancelled":
+            return {"message": "Caption job was already cancelled.", "job_id": str(latest_job["id"])}
+        raise HTTPException(status_code=409, detail="Caption job is already in a terminal state.")
+    cancelled = repository.cancel_job(active_job["id"], str(current_user.id))
+    if not cancelled:
+        latest_job = repository.latest(video_id, str(current_user.id))
+        if latest_job and latest_job["status"] == "cancelled":
+            return {"message": "Caption job was already cancelled.", "job_id": str(latest_job["id"])}
+        if latest_job and latest_job["status"] not in ("queued", "processing"):
+            raise HTTPException(status_code=409, detail="Caption job is already in a terminal state.")
+        raise HTTPException(status_code=404, detail="No active caption job found to cancel.")
+    return {"message": "Caption job cancelled successfully.", "job_id": str(active_job["id"])}

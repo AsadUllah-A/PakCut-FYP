@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import logging
 import math
@@ -20,12 +20,18 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 
+class CaptionProcessingError(RuntimeError):
+    """A safe, client-facing caption processing failure."""
+
+
+class CaptionCancelledError(CaptionProcessingError):
+    """Raised when job is explicitly cancelled or worker stopped."""
+
+
 def _contains_non_latin_letters(value: str) -> bool:
     return any(
         character.isalpha()
-        and not (
-            "a" <= character.lower() <= "z"
-        )
+        and not ("a" <= character.lower() <= "z")
         for character in value
     )
 
@@ -40,7 +46,6 @@ def _request_aligned_roman_urdu(
     segment_text: str,
     urdu_words: list[str],
 ) -> list[tuple[str, str]]:
-    """Return one corrected Urdu/Roman Urdu pair for each Whisper word."""
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError(
@@ -59,18 +64,37 @@ def _request_aligned_roman_urdu(
                 {
                     "role": "system",
                     "content": (
-                        "You are an expert Urdu proofreader and transliterator. "
-                        "Correct only obvious Urdu spelling errors using the full "
-                        "segment context, then transliterate each provided word into "
-                        "clean, natural, modern Roman Urdu (Latin script).\n"
+                        "You are an expert Urdu-English code-switched caption proofreader "
+                        "and Roman Urdu transliterator. Use the full segment context to "
+                        "identify the language of each input word.\n"
                         "Rules:\n"
-                        "1. Preserve the exact number and order of input words.\n"
-                        "2. Return exactly one object per input word.\n"
-                        "3. Keep punctuation attached to its corresponding word.\n"
-                        "4. Return ONLY valid JSON in this shape: "
-                        '{"words":[{"corrected_urdu":"...","roman_urdu":"..."}]}.\n'
-                        "5. Do not merge, split, omit, or add words. Do not include "
-                        "markdown or explanations."
+                        "1. Process every input word individually and preserve its original "
+                        "language.\n"
+                        "2. If a word is English, keep it in English script in both "
+                        "'corrected_urdu' and 'roman_urdu'. Correct only an obvious English "
+                        "spelling error when the intended word is certain.\n"
+                        "3. If a word is Urdu, correct only an obvious Urdu spelling error "
+                        "in 'corrected_urdu', keeping it in Urdu script. Put its natural, "
+                        "commonly used Roman Urdu transliteration in 'roman_urdu'.\n"
+                        "4. Never translate words. English must remain English; Urdu must "
+                        "be transliterated into Roman Urdu, not translated into English.\n"
+                        "5. Preserve natural Urdu-English code-switching. Do not convert "
+                        "English technical terms, app names, product names, or programming "
+                        "terms into Urdu or Roman Urdu when they are spoken in English.\n"
+                        "6. Determine language from the original word and segment context. "
+                        "Do not classify a word as English merely because it sounds like "
+                        "an English word. For ambiguous words, preserve the most likely "
+                        "intended word and do not invent corrections.\n"
+                        "7. Preserve the exact number and order of input words. Return "
+                        "exactly one object per input word. Do not merge, split, omit, "
+                        "duplicate, add, or reorder words.\n"
+                        "8. Keep punctuation attached to its corresponding word and "
+                        "preserve it in the output.\n"
+                        "9. Preserve the original meaning, tone, and conversational style. "
+                        "Do not paraphrase, summarize, rewrite, or correct grammar.\n"
+                        "10. Return ONLY valid JSON in this exact schema: "
+                        '{"words":[{"corrected_urdu":"...","roman_urdu":"..."}]}. '
+                        "Do not include markdown, comments, or explanations."
                     ),
                 },
                 {
@@ -156,10 +180,6 @@ def transliterate_caption_words(
     return " ".join(word.word for word in roman_words), roman_words
 
 
-class CaptionProcessingError(RuntimeError):
-    """A safe, client-facing caption processing failure."""
-
-
 @dataclass(frozen=True)
 class CaptionWord:
     word: str
@@ -182,6 +202,7 @@ class Transcriber(Protocol):
         audio_path: Path,
         method: str,
         on_segment: Callable[[float], None] | None = None,
+        check_cancelled: Callable[[], bool] | None = None,
         *,
         speaking_language: SpeakingLanguage | str = SpeakingLanguage.URDU,
     ) -> Iterable[RawSegment]:
@@ -189,7 +210,7 @@ class Transcriber(Protocol):
 
 
 class FineTunedRomanWhisperTranscriber:
-    """Whisper model implementation optimized for Urdu/English code-switched transcription on CPU."""
+    """Whisper model implementation optimized for Urdu/English code-switched transcription on CPU/GPU."""
 
     _model: Any = None
     _model_key: tuple[str, str, str] | None = None
@@ -216,12 +237,11 @@ class FineTunedRomanWhisperTranscriber:
                         f"Loading Whisper model: {self.model_path} on device={self.device} compute_type={self.compute_type}"
                     )
 
-                    # CPU specific optimizations
                     self.__class__._model = WhisperModel(
                         self.model_path,
                         device=self.device,
                         compute_type=self.compute_type,
-                        cpu_threads=4, # adjust based on your server's total CPU cores
+                        cpu_threads=4,
                         num_workers=1,
                     )
                     self.__class__._model_key = key
@@ -236,6 +256,7 @@ class FineTunedRomanWhisperTranscriber:
         audio_path: Path,
         method: str = "direct",
         on_segment: Callable[[float], None] | None = None,
+        check_cancelled: Callable[[], bool] | None = None,
         *,
         speaking_language: SpeakingLanguage | str = SpeakingLanguage.URDU,
     ) -> Iterable[RawSegment]:
@@ -244,24 +265,28 @@ class FineTunedRomanWhisperTranscriber:
         try:
             segments, info = model.transcribe(
                 str(audio_path),
-                language="ur", # Force phonetic Urdu decoding
+                language="ur",
                 vad_filter=True,
                 vad_parameters=dict(min_silence_duration_ms=500),
                 beam_size=5,
                 word_timestamps=True,
-                condition_on_previous_text=True, # Context retention
+                condition_on_previous_text=True,
                 initial_prompt=(
                     "اردو اور انگریزی کی ملی جلی گفتگو۔ "
-                    "بولے گئے الفاظ کو جaisa suna gaya hai, "
+                    "بولے گئے الفاظ کو jaisa suna gaya hai, "
                     "waisa hi transcribe karo. "
                     "English words ka Urdu mein tarjuma mat karo. "
                     "English words ko unki pronunciation ke mutabiq Urdu script mein likho. "
                     "Urdu words ko Urdu script mein likho. "
                     "Do not paraphrase, summarize, correct grammar, or omit words."
-                    ),
+                ),
             )
 
             for segment in segments:
+                if check_cancelled and check_cancelled():
+                    logger.info("Cancellation signal detected inside transcription loop.")
+                    raise CaptionCancelledError("Job cancelled by user or system")
+
                 raw_text = str(segment.text).strip()
                 words: list[CaptionWord] = []
 
@@ -420,6 +445,7 @@ def transcribe_video(
     ffmpeg_binary: str = "ffmpeg",
     duration: float | None = None,
     on_progress: Callable[[float], None] | None = None,
+    check_cancelled: Callable[[], bool] | None = None,
 ) -> list[RawSegment]:
     with tempfile.TemporaryDirectory(prefix="pakcut-caption-") as temp_dir:
         audio_path = Path(temp_dir) / "audio.wav"
@@ -430,16 +456,18 @@ def transcribe_video(
                 fraction = min(1.0, max(0.0, current_end_seconds / duration))
                 on_progress(fraction)
 
-        # Carry speaking_language through the pipeline; it is not yet applied to Whisper.
         raw_segments_generator = transcriber.transcribe(
             audio_path,
             method,
             on_segment=handle_segment_end,
+            check_cancelled=check_cancelled,
             speaking_language=speaking_language,
         )
 
         collected_segments: list[RawSegment] = []
         for segment in raw_segments_generator:
+            if check_cancelled and check_cancelled():
+                raise CaptionCancelledError("Caption processing cancelled")
             collected_segments.append(segment)
 
         return validate_segments(collected_segments, duration)

@@ -45,7 +45,7 @@ class CaptionGenerateRequest(BaseModel):
 class CaptionJobResponse(BaseModel):
     job_id: str
     video_id: str
-    status: Literal["queued", "processing", "completed", "failed"]
+    status: Literal["queued", "processing", "completed", "failed", "cancelled"]
     method: str
     model_name: str
     device: str

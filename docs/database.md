@@ -19,6 +19,7 @@ Apply files in timestamp/name order:
 3. `20261011110000_secure_caption_rpc_lease_heartbeat.sql`
 4. `20261011130000_add_caption_word_timestamps.sql`
 5. `20261020190000_add_video_export_storage_path.sql` (current worktree, unverified)
+6. `20261023180000_add_caption_cancellation.sql`
 
 No Supabase CLI configuration is tracked, so the exact deployment command is unknown. Do not infer production state from migration files alone.
 

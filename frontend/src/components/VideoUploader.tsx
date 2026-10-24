@@ -24,7 +24,7 @@ type VideoUploaderProps = {
 };
 
 type CaptionJobResponse = {
-  status: "queued" | "processing" | "completed" | "failed";
+  status: "queued" | "processing" | "completed" | "failed" | "cancelled";
   progress: number;
   error: string | null;
 };
@@ -39,6 +39,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
   const inputRef = useRef<HTMLInputElement>(null);
   const latestRequest = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const captionPollAbortRef = useRef<AbortController | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -195,8 +196,35 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     }
   };
 
+  const handleCancelCaptionGeneration = async () => {
+    if (captionPollAbortRef.current) {
+      captionPollAbortRef.current.abort();
+      captionPollAbortRef.current = null;
+    }
+
+    const currentVideoId = uploadedVideoId;
+
+    setIsGeneratingCaptions(false);
+    setCaptionProgress(1);
+    setCaptionStatusText("");
+
+    if (currentVideoId) {
+      try {
+        await apiFetch(`/api/videos/${currentVideoId}/captions/cancel`, {
+          method: "POST",
+        });
+      } catch (err) {
+        console.warn("Backend cancel request error:", err);
+      }
+    }
+  };
+
   const handleRemove = async () => {
     latestRequest.current += 1;
+
+    if (isGeneratingCaptions) {
+      await handleCancelCaptionGeneration();
+    }
 
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -222,21 +250,18 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     if (videoIdToDelete) {
       try {
         await deleteVideoWorkflow(videoIdToDelete);
-        console.log(`Video ${videoIdToDelete} deleted successfully.`);
       } catch (err) {
         console.error("Failed to delete video:", err);
       }
     }
   };
 
-  // Format Elapsed Time (MM:SS)
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins > 0 ? `${mins}m ` : ""}${secs}s`;
   };
 
-  // Accurate Backend Synchronized Caption Generation Handler
   const startCaptionGeneration = async () => {
     if (!uploadedVideoId) {
       setError("Please wait until video upload finishes.");
@@ -251,29 +276,46 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
       return;
     }
 
+    setError(null);
     setIsGeneratingCaptions(true);
     setCaptionProgress(1);
     setElapsedSeconds(0);
     setCaptionStatusText("Queueing caption job...");
 
+    captionPollAbortRef.current = new AbortController();
+    const signal = captionPollAbortRef.current.signal;
+
     let isCompleted = false;
 
     try {
+      const method = captionLanguage === "roman_urdu" ? "transliterate" : "direct";
+
       await apiFetch<CaptionJobResponse>(
         `/api/videos/${uploadedVideoId}/captions`,
         {
           method: "POST",
           body: JSON.stringify({
             speaking_language: speakingLanguage,
-            caption_language: captionLanguage,
+            method: method,
           }),
+          signal,
         }
       );
 
-      while (!isCompleted) {
+      while (!isCompleted && !signal.aborted) {
         const status = await apiFetch<CaptionJobResponse>(
-          `/api/videos/${uploadedVideoId}/captions`
+          `/api/videos/${uploadedVideoId}/captions`,
+          { signal }
         );
+
+        if (status.status === "failed") {
+          throw new Error(status.error || "Failed to generate caption please try again");
+        }
+        if (status.status === "cancelled") {
+          setIsGeneratingCaptions(false);
+          setCaptionStatusText("Caption generation cancelled.");
+          break;
+        }
 
         const realProgress = Math.max(1, Math.min(99, status.progress));
         setCaptionProgress(realProgress);
@@ -285,10 +327,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
           break;
         }
 
-        if (status.status === "failed") {
-          throw new Error(status.error || "Caption generation failed.");
-        }
-
         setCaptionStatusText(
           status.status === "queued"
             ? "Caption job queued..."
@@ -298,15 +336,20 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
         await new Promise((resolve) => setTimeout(resolve, 800));
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      setShowCaptionsPopup(false);
+      if (isCompleted && !signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        setShowCaptionsPopup(false);
+        setIsGeneratingCaptions(false);
+        router.push(
+          `/caption-edit?videoId=${encodeURIComponent(uploadedVideoId)}&speakingLanguage=${encodeURIComponent(speakingLanguage)}&captionLanguage=${encodeURIComponent(captionLanguage)}`
+        );
+      }
+    } catch (err: unknown) {
       setIsGeneratingCaptions(false);
-      router.push(
-        `/caption-edit?videoId=${encodeURIComponent(uploadedVideoId)}&speakingLanguage=${encodeURIComponent(speakingLanguage)}&captionLanguage=${encodeURIComponent(captionLanguage)}`
-      );
-    } catch (err) {
-      setIsGeneratingCaptions(false);
-      setError(err instanceof Error ? err.message : "Caption generation failed.");
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      setError("Failed to generate caption please try again");
     }
   };
 
@@ -322,7 +365,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
         aria-hidden="true"
       />
 
-      {/* Default Upload Dropzone */}
       {!showMainPopup && !showCaptionsPopup && !showAiEditPopup && (
         <div
           role="button"
@@ -349,13 +391,14 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
         </div>
       )}
 
-      {error && <p role="alert" className="mt-4 text-sm text-red-400 text-center">{error}</p>}
+      {error && (
+        <div className="mt-4 p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-center">
+          <p role="alert" className="text-sm font-medium text-red-400">{error}</p>
+        </div>
+      )}
 
-      {/* Popups Overlay */}
       {(showMainPopup || showCaptionsPopup || showAiEditPopup) && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-[3px] p-4">
-          
-          {/* Main Popup */}
           {showMainPopup && !showCaptionsPopup && !showAiEditPopup && (
             <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-3xl flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center justify-between p-6 border-b border-neutral-900">
@@ -407,7 +450,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
             </div>
           )}
 
-          {/* Real-Time Production Level Captions Progress Modal */}
           {showCaptionsPopup && (
             <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-xl overflow-hidden flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center p-6 border-b border-neutral-900 relative">
@@ -459,7 +501,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                   </div>
                 </div>
 
-                {/* Progress Bar Component */}
                 {isGeneratingCaptions && (
                   <div className="bg-neutral-900/90 border border-neutral-800 p-5 rounded-xl space-y-3">
                     <div className="flex justify-between items-center text-sm text-gray-300 font-medium">
@@ -485,11 +526,10 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
 
               <div className="p-6 border-t border-neutral-900 bg-neutral-950 flex gap-4 justify-end">
                 <button
-                  onClick={handleRemove}
-                  disabled={isGeneratingCaptions}
-                  className="px-6 py-2.5 text-gray-300 bg-neutral-900 border border-neutral-800 rounded-lg hover:bg-neutral-800 disabled:opacity-50"
+                  onClick={isGeneratingCaptions ? handleCancelCaptionGeneration : handleRemove}
+                  className="px-6 py-2.5 text-gray-300 bg-neutral-900 border border-neutral-800 rounded-lg hover:bg-neutral-800 hover:text-white transition-all"
                 >
-                  Cancel
+                  {isGeneratingCaptions ? "Cancel Generation" : "Cancel"}
                 </button>
                 <button
                   onClick={startCaptionGeneration}
@@ -512,7 +552,6 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
             </div>
           )}
 
-          {/* AI Edit Video Popup */}
           {showAiEditPopup && (
             <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-4xl overflow-hidden flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center p-6 border-b border-neutral-900 relative">

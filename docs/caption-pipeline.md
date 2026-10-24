@@ -25,7 +25,7 @@ sequenceDiagram
   UI->>API: poll GET captions
 ```
 
-Statuses are `queued`, `processing`, `completed`, and `failed`. Active duplicate jobs are suppressed per video. The worker claims jobs with a lease, sends heartbeats, retries failures until `max_attempts`, and marks exhausted jobs failed.
+Statuses are `queued`, `processing`, `completed`, `failed`, and `cancelled`. Active duplicate jobs are suppressed per video. Cancellation atomically transitions queued or processing jobs to `cancelled`; the worker observes that state at its existing processing checkpoints and does not complete or retry the job. The worker claims jobs with a lease, sends heartbeats, retries failures until `max_attempts`, and marks exhausted jobs failed.
 
 ## Model and inference
 
