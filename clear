@@ -1,0 +1,15 @@
+ backend/app/api/routes/caption.py                  |  15 [32m+[m[31m-[m
+ backend/app/core/caption_options.py                |  38 [32m+++++[m
+ backend/app/schemas/caption.py                     |  23 [32m++[m[31m-[m
+ backend/app/services/caption_service.py            | 172 [32m++++++++++++++++++++[m[31m-[m
+ backend/app/services/video_export_service.py       |  34 [32m+++[m[31m-[m
+ backend/app/workers/caption_worker.py              |  10 [32m++[m
+ backend/requirements.txt                           |   2 [32m+[m[31m-[m
+ backend/tests/test_caption_api.py                  |  37 [32m+++++[m
+ backend/tests/test_caption_options.py              | 128 [32m+++++++++++++++[m
+ backend/tests/test_caption_service.py              |   5 [32m+[m[31m-[m
+ backend/tests/test_video_export_service.py         |  61 [32m+++++++[m[31m-[m
+ frontend/src/app/caption-edit/page.tsx             |  68 [32m++++++[m[31m--[m
+ frontend/src/components/VideoUploader.tsx          |  48 [32m+++++[m[31m-[m
+ ...0261022162000_add_caption_speaking_language.sql |   6 [32m+[m
+ 14 files changed, 609 insertions(+), 38 deletions(-)

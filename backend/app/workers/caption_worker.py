@@ -39,12 +39,24 @@ def configure_logging() -> None:
 
 def process_job(job: dict, repository: CaptionJobRepository) -> None:
     settings = get_settings()
+    job_id = job["id"]
+    worker_id = job["worker_id"]
+    logger.info(
+        "Caption job processing started job_id=%s worker_id=%s status=%s "
+        "attempts=%s progress=%s",
+        job_id,
+        worker_id,
+        job.get("status"),
+        job.get("attempts"),
+        job.get("progress"),
+    )
     try:
         storage_path = repository.video_storage_path(job["video_id"])
 
+        logger.info("Caption job progress transition job_id=%s progress=1", job_id)
         repository.update_progress(
-            job["id"],
-            job["worker_id"],
+            job_id,
+            worker_id,
             1,
             settings.caption_worker_lease_seconds,
         )
@@ -58,13 +70,19 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             download_object_to_file(storage_path, video_path)
 
             if check_cancelled():
-                logger.info("Job %s cancelled during video download.", job["id"])
+                logger.info("Caption job cancelled job_id=%s phase=download", job_id)
                 return
 
             duration = probe_duration(video_path, settings.ffprobe_binary)
+            logger.info(
+                "Caption job media prepared job_id=%s duration_seconds=%.2f",
+                job_id,
+                duration,
+            )
+            logger.info("Caption job progress transition job_id=%s progress=5", job_id)
             repository.update_progress(
-                job["id"],
-                job["worker_id"],
+                job_id,
+                worker_id,
                 5,
                 settings.caption_worker_lease_seconds,
             )
@@ -84,13 +102,13 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                 if calculated_percent > last_reported_progress and calculated_percent < 100:
                     last_reported_progress = calculated_percent
                     logger.info(
-                        "Updating progress job_id=%s progress=%d%%",
-                        job["id"],
+                        "Caption job progress transition job_id=%s progress=%d",
+                        job_id,
                         calculated_percent,
                     )
                     repository.update_progress(
-                        job["id"],
-                        job["worker_id"],
+                        job_id,
+                        worker_id,
                         calculated_percent,
                         settings.caption_worker_lease_seconds,
                     )
@@ -116,12 +134,13 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             )
 
         if check_cancelled():
-            logger.info("Job %s was cancelled, skipping completion.", job["id"])
+            logger.info("Caption job cancelled job_id=%s phase=completion", job_id)
             return
 
+        logger.info("Caption job completion started job_id=%s", job_id)
         repository.complete(
-            job["id"],
-            job["worker_id"],
+            job_id,
+            worker_id,
             [
                 {
                     "start": round(item.start, 2),
@@ -139,30 +158,40 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                 for item in raw_segments
             ],
         )
+        logger.info("Caption job completed job_id=%s progress=100", job_id)
     except Exception as exc:
         try:
-            current_status = repository.get_job_status(job["id"])
+            current_status = repository.get_job_status(job_id)
         except Exception:
             logger.exception(
                 "Could not read caption job status while handling job error job_id=%s",
-                job["id"],
+                job_id,
             )
             current_status = None
 
         if current_status == "cancelled" or isinstance(exc, CaptionCancelledError):
-            logger.info("Job %s stopped due to cancellation.", job["id"])
+            logger.info("Caption job cancelled job_id=%s", job_id)
             return
 
         if isinstance(exc, CaptionProcessingError):
-            logger.warning("Caption job processing error: %s", exc, exc_info=exc)
+            logger.warning(
+                "Caption job processing exception job_id=%s error=%s",
+                job_id,
+                exc,
+                exc_info=exc,
+            )
             error_msg = str(exc)
         else:
-            logger.exception("Caption job failed unexpectedly job_id=%s", job["id"])
+            logger.exception("Caption job failed unexpectedly job_id=%s", job_id)
             error_msg = "Failed to generate caption. Please try again."
 
+        logger.info(
+            "Caption job failure transition job_id=%s status=retry_or_fail",
+            job_id,
+        )
         repository.retry_or_fail(
-            job["id"],
-            job["worker_id"],
+            job_id,
+            worker_id,
             error_msg,
             settings.caption_retry_delay_seconds,
         )
@@ -173,7 +202,12 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
     stop_event = stop_event or threading.Event()
     repository = CaptionJobRepository(supabase)
     worker_id = _worker_id()
-    logger.info("Caption worker started worker_id=%s", worker_id)
+    logger.info(
+        "Caption worker started worker_id=%s poll_seconds=%s lease_seconds=%s",
+        worker_id,
+        settings.caption_worker_poll_seconds,
+        settings.caption_worker_lease_seconds,
+    )
     while not stop_event.is_set():
         try:
             job = repository.claim_next(worker_id, settings.caption_worker_lease_seconds)
@@ -182,7 +216,15 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
             stop_event.wait(settings.caption_worker_poll_seconds)
             continue
         if job:
-            logger.info("Caption job claimed job_id=%s worker_id=%s", job["id"], worker_id)
+            logger.info(
+                "Caption job claim result claimed=true job_id=%s worker_id=%s "
+                "status=%s attempts=%s progress=%s",
+                job.get("id"),
+                worker_id,
+                job.get("status"),
+                job.get("attempts"),
+                job.get("progress"),
+            )
             try:
                 process_job(job, repository)
             except Exception:
@@ -193,6 +235,10 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
                 )
                 stop_event.wait(settings.caption_worker_poll_seconds)
             continue
+        logger.info(
+            "Caption job claim result claimed=false worker_id=%s",
+            worker_id,
+        )
         stop_event.wait(settings.caption_worker_poll_seconds)
 
 

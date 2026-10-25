@@ -290,7 +290,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     try {
       const method = captionLanguage === "roman_urdu" ? "transliterate" : "direct";
 
-      await apiFetch<CaptionJobResponse>(
+      const createdJob = await apiFetch<CaptionJobResponse>(
         `/api/videos/${uploadedVideoId}/captions`,
         {
           method: "POST",
@@ -300,6 +300,12 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
           }),
           signal,
         }
+      );
+      setCaptionProgress(Math.max(0, Math.min(100, createdJob.progress)));
+      setCaptionStatusText(
+        createdJob.status === "processing"
+          ? `Transcribing audio (${createdJob.progress}%)...`
+          : "Caption job queued..."
       );
 
       while (!isCompleted && !signal.aborted) {
@@ -529,7 +535,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                   onClick={isGeneratingCaptions ? handleCancelCaptionGeneration : handleRemove}
                   className="px-6 py-2.5 text-gray-300 bg-neutral-900 border border-neutral-800 rounded-lg hover:bg-neutral-800 hover:text-white transition-all"
                 >
-                  {isGeneratingCaptions ? "Cancel Generation" : "Cancel"}
+                  {isGeneratingCaptions ? "Cancel " : "Cancel"}
                 </button>
                 <button
                   onClick={startCaptionGeneration}

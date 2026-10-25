@@ -1,0 +1,98 @@
+[
+  {
+    "model": "openai/gpt-oss-120b",
+    "input": "تین چیزوں کا ہماری زندگی میں آنا بہت ضروری ہے شاہ جی",
+    "output": "Teen cheezon ka hamari zindagi mein aana bohat zaroori hai Shah ji",
+    "finish_reason": "stop",
+    "completion_tokens": 127,
+    "latency_s": 1.38
+  },
+  {
+    "model": "openai/gpt-oss-120b",
+    "input": "گلت لوگ، گلت رستے اور گلت حالات",
+    "output": "galt log, galt raste aur galt halat",
+    "finish_reason": "stop",
+    "completion_tokens": 132,
+    "latency_s": 0.78
+  },
+  {
+    "model": "openai/gpt-oss-120b",
+    "input": "کیونکہ یہی ہے جو ہمیں بتاتے ہیں کہ اصل میں صحیح کیا ہے",
+    "output": "kyunke yehi hai jo humein batate hain ke asli mein sahi kya hai",
+    "finish_reason": "stop",
+    "completion_tokens": 319,
+    "latency_s": 0.99
+  },
+  {
+    "model": "qwen/qwen3.8-27b",
+    "input": "تین چیزوں کا ہماری زندگی میں آنا بہت ضروری ہے شاہ جی",
+    "output": "Teen cheezon ka hamari zindagi mein aana bohat zaroori hai Shah ji",
+    "finish_reason": "stop",
+    "completion_tokens": 22,
+    "latency_s": 0.13
+  },
+  {
+    "model": "qwen/qwen3.8-27b",
+    "input": "گلت لوگ، گلت رستے اور گلت حالات",
+    "output": "Ghalt log, ghalt raaste aur ghalt haalaat",
+    "finish_reason": "stop",
+    "completion_tokens": 15,
+    "latency_s": 0.12
+  },
+  {
+    "model": "qwen/qwen3.8-27b",
+    "input": "کیونکہ یہی ہے جو ہمیں بتاتے ہیں کہ اصل میں صحیح کیا ہے",
+    "output": "Kyunki yehi hai jo humein batate hain ke asal mein sahi kya hai.",
+    "finish_reason": "stop",
+    "completion_tokens": 22,
+    "latency_s": 0.14
+  },
+  {
+    "model": "openai/gpt-oss-20b",
+    "input": "تین چیزوں کا ہماری زندگی میں آنا بہت ضروری ہے شاہ جی",
+    "output": "Teen cheezon ka hamari zindagi mein aana bohat zaroori hai Shah Ji",
+    "finish_reason": "stop",
+    "completion_tokens": 130,
+    "latency_s": 0.81
+  },
+  {
+    "model": "openai/gpt-oss-20b",
+    "input": "گلت لوگ، گلت رستے اور گلت حالات",
+    "output": "Galat log, galat raste aur galat halat",
+    "finish_reason": "stop",
+    "completion_tokens": 97,
+    "latency_s": 0.57
+  },
+  {
+    "model": "openai/gpt-oss-20b",
+    "input": "کیونکہ یہی ہے جو ہمیں بتاتے ہیں کہ اصل میں صحیح کیا ہے",
+    "output": "kyunke yahi hai jo humein batate hain ke asal mein sahi kya hai",
+    "finish_reason": "stop",
+    "completion_tokens": 266,
+    "latency_s": 0.96
+  },
+  {
+    "model": "allam-2-7b",
+    "input": "تین چیزوں کا ہماری زندگی میں آنا بہت ضروری ہے شاہ جی",
+    "output": "تن چیزیاں کو همارا زندگیا پر بہت ضروری ہے، شاه جي ",
+    "finish_reason": "stop",
+    "completion_tokens": 31,
+    "latency_s": 0.11
+  },
+  {
+    "model": "allam-2-7b",
+    "input": "گلت لوگ، گلت رستے اور گلت حالات",
+    "output": "گلت لوگ، گلت رستے اور گلت حالات ",
+    "finish_reason": "stop",
+    "completion_tokens": 16,
+    "latency_s": 0.1
+  },
+  {
+    "model": "allam-2-7b",
+    "input": "کیونکہ یہی ہے جو ہمیں بتاتے ہیں کہ اصل میں صحیح کیا ہے",
+    "output": "کیونکہ یہی ہے جو ہمیں بتائے ہیں کہ اصل میں صحیح ہے ",
+    "finish_reason": "stop",
+    "completion_tokens": 40,
+    "latency_s": 0.12
+  }
+]

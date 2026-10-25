@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterable
 
-from app.schemas.video import CaptionExportStyle, ExportCaptionSegment
+from app.schemas.video import CaptionExportStyle, ExportCaptionSegment, ExportCaptionWord
 
 _HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _FONT_NAMES = {
@@ -27,6 +27,7 @@ _TIMING_EPSILON = 0.001
 
 def _is_rtl_text(value: str) -> bool:
     return any("\u0590" <= char <= "\u08ff" for char in value)
+
 
 def _ass_time(seconds: float) -> str:
     seconds = max(0.0, seconds)
@@ -58,12 +59,63 @@ def _display_text(value: str, text_case: str) -> str:
 def _font_name(font_family: str, font_weight: int) -> str:
     base_name = _FONT_NAMES.get(font_family)
     if not base_name:
-        raise VideoExportError("Caption font is not supported")
+        raise VideoExportError(f"Caption font '{font_family}' is not supported")
     if font_weight >= 800 and base_name == "Arial":
         return "Arial Black"
     if font_weight >= 600 and base_name in {"Arial", "Times New Roman", "Courier New"}:
         return f"{base_name} Bold"
     return base_name
+
+
+def _fit_ass_font_size(text: str, style: CaptionExportStyle, width: int, height: int) -> tuple[float, float, float]:
+    plain = re.sub(r"\{[^}]*\}", "", text).replace(r"\N", " ")
+    requested = style.text_size * (height / 1080.0)
+    minimum = max(12.0, requested * 0.35)
+    size = requested
+    while size > minimum:
+        char_width = max(1.0, size * 0.58 + style.letter_spacing)
+        max_chars = max(1, int(width / char_width))
+        lines = max(1, math.ceil(len(plain) / max_chars))
+        measured_width = min(width, max(len(line) for line in re.split(r"\s+", plain)) * char_width)
+        measured_height = lines * size * style.line_height
+        if measured_width <= width and measured_height <= height:
+            break
+        size = max(minimum, size - 1)
+    char_width = max(1.0, size * 0.58 + style.letter_spacing)
+    max_chars = max(1, int(width / char_width))
+    lines = max(1, math.ceil(len(plain) / max_chars))
+    return size, min(width, max(len(line) for line in re.split(r"\s+", plain)) * char_width), lines * size * style.line_height
+
+
+def _format_word_text(
+    word: ExportCaptionWord,
+    is_active: bool,
+    style: CaptionExportStyle,
+    scale_factor: float,
+    hide_if_custom_moved: bool = False,
+) -> str:
+    """Formats individual word with proper font, size, and highlight colors."""
+    has_custom_pos = word.position_x is not None and word.position_y is not None
+    
+    # Hide word from main group line if it was explicitly dragged to a custom position
+    if hide_if_custom_moved and has_custom_pos:
+        return r"{\1a&HFF&\2a&HFF&\3a&HFF&\4a&HFF&}" + _ass_text(_display_text(word.word, style.text_case))
+
+    text = _ass_text(_display_text(word.word, style.text_case))
+    f_family = word.font_family or style.font_family
+    f_weight = word.font_weight if word.font_weight is not None else style.font_weight
+    f_name = _font_name(f_family, f_weight)
+    
+    t_size = (word.text_size * scale_factor) if word.text_size is not None else (style.text_size * scale_factor)
+    
+    if word.color:
+        color = _ass_color(word.color)
+    else:
+        color = _ass_color(style.emphasis_color if is_active else style.primary_color)
+
+    bold = -1 if f_weight >= 600 else 0
+    override = f"\\fn{f_name}\\fs{t_size:.2f}\\b{bold}\\1c{color}\\1a&H00&"
+    return f"{{{override}}}{text}"
 
 
 def _dialogue(
@@ -74,16 +126,23 @@ def _dialogue(
     color: str,
     video_width: int,
     video_height: int,
+    position_x: float | None = None,
+    position_y: float | None = None,
 ) -> str:
     alignment = {"left": 4, "center": 5, "right": 6}[style.text_align]
-    x = round((style.caption_position_x / 100) * video_width)
-    y = round((style.caption_position_y / 100) * video_height)
+    requested_x = style.caption_position_x if position_x is None else position_x
+    requested_y = style.caption_position_y if position_y is None else position_y
     font_name = _font_name(style.font_family, style.font_weight)
     bold = -1 if style.font_weight >= 600 else 0
 
-    # FIX 1: Font size scaling relative to video height (PlayResY) so font size matches UI editor
     scale_factor = video_height / 1080.0
-    font_size = style.text_size * scale_factor
+    font_size, box_width, box_height = _fit_ass_font_size(text, style, video_width, video_height)
+    half_width = box_width / (2 * video_width) * 100
+    half_height = box_height / (2 * video_height) * 100
+    x_percent = max(half_width, min(100 - half_width, requested_x))
+    y_percent = max(half_height, min(100 - half_height, requested_y))
+    x = round((x_percent / 100) * video_width)
+    y = round((y_percent / 100) * video_height)
     letter_spacing = style.letter_spacing * scale_factor
 
     override = f"{{\\an{alignment}\\pos({x},{y})\\fn{font_name}\\fs{font_size:.2f}\\fsp{letter_spacing:.2f}\\b{bold}\\1c{color}}}"
@@ -96,6 +155,12 @@ def build_ass(
     video_width: int,
     video_height: int,
 ) -> str:
+    default_font = _font_name(style.font_family, style.font_weight)
+    default_font_size = style.text_size * (video_height / 1080.0)
+    default_bold = -1 if style.font_weight >= 600 else 0
+    default_primary = _ass_color(style.primary_color)
+    scale_factor = video_height / 1080.0
+
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -106,13 +171,12 @@ def build_ass(
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Default,Arial,38,&H00FFFFFF,&H00FFFFFF,&H00000000,&H99000000,0,0,0,0,100,100,0,0,1,2,0,5,10,10,10,1",
+        f"Style: Default,{default_font},{default_font_size:.2f},{default_primary},{default_primary},&H00000000,&H99000000,{default_bold},0,0,0,100,100,{style.letter_spacing * scale_factor:.2f},0,1,2,0,5,10,10,10,1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     primary = _ass_color(style.primary_color)
-    emphasis = _ass_color(style.emphasis_color)
 
     ordered_captions = sorted(captions, key=lambda item: (item.start, item.end))
     for segment in ordered_captions:
@@ -136,30 +200,63 @@ def build_ass(
         if words:
             for chunk_start in range(0, len(words), style.words_per_page):
                 chunk = words[chunk_start:chunk_start + style.words_per_page]
-                labels = [_ass_text(_display_text(word.word, style.text_case)) for word in chunk]
                 
-                for active_index, word in enumerate(chunk):
+                # Render primary group line (with moved words hidden seamlessly)
+                for active_index, active_word in enumerate(chunk):
                     highlighted = [
-                        f"{{\\1c{emphasis if index == active_index else primary}}}{label}"
-                        for index, label in enumerate(labels)
+                        _format_word_text(
+                            w,
+                            index == active_index,
+                            style,
+                            scale_factor,
+                            hide_if_custom_moved=True,
+                        )
+                        for index, w in enumerate(chunk)
                     ]
                     
-                    if _is_rtl_text(" ".join(word.word for word in chunk)):
+                    if _is_rtl_text(" ".join(w.word for w in chunk)):
                         line_text = "\u200f" + " ".join(reversed(highlighted))
                     else:
                         line_text = " ".join(highlighted)
                     
                     lines.append(
                         _dialogue(
-                            word.start,
-                            word.end,
+                            active_word.start,
+                            active_word.end,
                             line_text,
                             style,
                             primary,
                             video_width,
                             video_height,
+                            segment.position_x,
+                            segment.position_y,
                         )
                     )
+
+                    # Render standalone dialogue lines for words moved to custom positions
+                    for w in chunk:
+                        if w.position_x is not None and w.position_y is not None:
+                            word_is_active = (w.start <= active_word.end and w.end >= active_word.start)
+                            standalone_text = _format_word_text(
+                                w,
+                                is_active=word_is_active,
+                                style=style,
+                                scale_factor=scale_factor,
+                                hide_if_custom_moved=False,
+                            )
+                            lines.append(
+                                _dialogue(
+                                    active_word.start,
+                                    active_word.end,
+                                    standalone_text,
+                                    style,
+                                    primary,
+                                    video_width,
+                                    video_height,
+                                    w.position_x,
+                                    w.position_y,
+                                )
+                            )
         else:
             lines.append(
                 _dialogue(
@@ -175,6 +272,8 @@ def build_ass(
                     primary,
                     video_width,
                     video_height,
+                    segment.position_x,
+                    segment.position_y,
                 )
             )
             
@@ -182,7 +281,6 @@ def build_ass(
 
 
 def _filter_path(path: Path) -> str:
-    # The subtitles filter parses ':' itself, so Windows drive separators must be escaped.
     return str(path).replace("\\", "/").replace(":", r"\:")
 
 

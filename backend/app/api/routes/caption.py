@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -17,6 +18,7 @@ from app.services.caption_repository import CaptionJobRepository, DuplicateCapti
 from app.supabase import supabase
 
 router = APIRouter(prefix="/api/videos", tags=["Captions"])
+logger = logging.getLogger(__name__)
 
 
 def _owned_video(video_id: str, user_id: str) -> dict[str, Any]:
@@ -103,6 +105,13 @@ async def generate_captions(
         job = repository.find_active(video_id, str(current_user.id))
         if not job:
             raise HTTPException(status_code=503, detail="Caption job could not be scheduled.")
+    logger.info(
+        "Caption job scheduled job_id=%s video_id=%s status=%s progress=%s",
+        job["id"],
+        video_id,
+        job["status"],
+        job.get("progress"),
+    )
     return _response(job)
 
 
@@ -116,6 +125,13 @@ async def get_caption_status(
     job = repository.latest(video_id, str(current_user.id))
     if not job:
         raise HTTPException(status_code=404, detail="No caption job exists for this video.")
+    logger.info(
+        "Caption job status read job_id=%s video_id=%s status=%s progress=%s",
+        job["id"],
+        video_id,
+        job["status"],
+        job.get("progress"),
+    )
     return CaptionStatusResponse(
         **_response(job, repository.segments(job["id"])).model_dump()
     )
@@ -144,4 +160,10 @@ async def cancel_caption_job(
         if latest_job and latest_job["status"] not in ("queued", "processing"):
             raise HTTPException(status_code=409, detail="Caption job is already in a terminal state.")
         raise HTTPException(status_code=404, detail="No active caption job found to cancel.")
+    logger.info(
+        "Caption job cancelled job_id=%s video_id=%s previous_status=%s",
+        active_job["id"],
+        video_id,
+        active_job["status"],
+    )
     return {"message": "Caption job cancelled successfully.", "job_id": str(active_job["id"])}

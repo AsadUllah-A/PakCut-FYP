@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+
 class DuplicateCaptionJobError(RuntimeError):
     """Raised when the database active-job uniqueness constraint wins a race."""
 
@@ -110,7 +111,16 @@ class CaptionJobRepository:
             "claim_next_caption_job",
             {"p_worker_id": worker_id, "p_lease_seconds": lease_seconds},
         ).execute()
-        return response.data[0] if response.data else None
+        data = response.data
+        if not data:
+            return None
+        if isinstance(data, dict):
+            return data
+        if isinstance(data, list) and isinstance(data[0], dict):
+            return data[0]
+        raise RuntimeError(
+            "claim_next_caption_job returned an unexpected response shape"
+        )
 
     def complete(self, job_id: str, worker_id: str, segments: list[dict[str, Any]]) -> None:
         self.client.rpc(

@@ -4,13 +4,174 @@ import { Suspense, useState, useRef, useEffect, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
 
-// Word-level precise timing type
+// Types for Templates Component
+export type TemplateStyle = {
+  fontFamily: string;
+  fontWeight: number;
+  textSize: number;
+  letterSpacing: number;
+  lineHeight: number;
+  textAlign: "left" | "center" | "right";
+  textCase: "none" | "uppercase" | "lowercase";
+  primaryColor: string;
+  emphasisColor: string;
+  activeTransition: string;
+};
+
+// Component for Templates Tab (Can be moved to src/components/caption-editor/TemplatesTab.tsx)
+function TemplatesTab({
+  onApplyStyle,
+}: {
+  onApplyStyle: (style: Partial<TemplateStyle>) => void;
+}) {
+  const [presets, setPresets] = useState<{ name: string; style: Partial<TemplateStyle> }[]>([]);
+
+  const handleSavePreset = () => {
+    const currentStyle: Partial<TemplateStyle> = {
+      fontFamily: "sans-serif",
+      fontWeight: 700,
+      textSize: 38,
+      primaryColor: "#FFFFFF",
+      emphasisColor: "#22c55e",
+    };
+    setPresets((prev) => [
+      ...prev,
+      { name: `Preset ${prev.length + 1}`, style: currentStyle },
+    ]);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* MY PRESETS */}
+      <div>
+        <div className="flex justify-between items-center mb-3">
+          <h4 className="text-xs font-bold text-gray-400 tracking-wider uppercase">
+            My Presets
+          </h4>
+          <button
+            onClick={handleSavePreset}
+            className="text-[10px] px-2 py-1 border border-green-500/40 text-green-500 rounded hover:bg-green-500/10 transition"
+          >
+            Save current
+          </button>
+        </div>
+        {presets.length > 0 ? (
+          <div className="grid grid-cols-2 gap-2 mb-4">
+            {presets.map((p, i) => (
+              <button
+                key={i}
+                onClick={() => onApplyStyle(p.style)}
+                className="p-2 border border-[#333] rounded bg-[#1a1a1b] hover:border-green-500 text-xs text-gray-300 text-left truncate"
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[11px] text-gray-500 mb-4">
+            Style a template, then save it here.
+          </p>
+        )}
+      </div>
+
+      {/* BUILT-IN TEMPLATES */}
+      <div>
+        <h4 className="text-xs font-bold text-gray-400 tracking-wider uppercase mb-3">
+          Templates
+        </h4>
+
+        {/* Impact Template */}
+        <div
+          onClick={() =>
+            onApplyStyle({
+              fontFamily: "Anton",
+              fontWeight: 900,
+              textCase: "uppercase",
+              primaryColor: "#ffffff",
+              emphasisColor: "#22c55e",
+              activeTransition: "Zoom",
+            })
+          }
+          className="border border-green-500/50 rounded-xl bg-gradient-to-br from-[#1b2b1a] to-[#0a1209] p-1 overflow-hidden relative cursor-pointer group shadow-[0_0_15px_rgba(34,197,94,0.1)] mb-3 transition-transform hover:scale-[1.02]"
+        >
+          <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10 bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-sm">
+            <span className="text-[11px] font-semibold text-white">Impact</span>
+          </div>
+          <div className="w-full h-20 bg-[#111] rounded-lg opacity-80 group-hover:opacity-100 flex items-center justify-center">
+            <span className="text-2xl font-black text-green-500 uppercase tracking-tighter">
+              IMPACT
+            </span>
+          </div>
+        </div>
+
+        {/* Cinematic Template */}
+        <div
+          onClick={() =>
+            onApplyStyle({
+              fontFamily: "serif",
+              fontWeight: 400,
+              textCase: "none",
+              primaryColor: "#fde047",
+              emphasisColor: "#ffffff",
+              activeTransition: "Fade",
+            })
+          }
+          className="border border-[#333] hover:border-green-500/50 rounded-xl bg-[#111] p-1 overflow-hidden relative cursor-pointer group mb-3 transition-transform hover:scale-[1.02]"
+        >
+          <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10 bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-sm">
+            <span className="text-[11px] font-semibold text-white">Cinematic</span>
+          </div>
+          <div className="w-full h-20 bg-[#1a1a1a] rounded-lg opacity-80 group-hover:opacity-100 flex items-center justify-center">
+            <span className="text-lg font-serif text-yellow-300">Cinematic</span>
+          </div>
+        </div>
+
+        {/* Minimal Subtitle Template */}
+        <div
+          onClick={() =>
+            onApplyStyle({
+              fontFamily: "sans-serif",
+              fontWeight: 600,
+              textCase: "none",
+              primaryColor: "#ffffff",
+              emphasisColor: "#00f0ff",
+              activeTransition: "None",
+            })
+          }
+          className="border border-[#333] hover:border-green-500/50 rounded-xl bg-[#111] p-1 overflow-hidden relative cursor-pointer group mb-3 transition-transform hover:scale-[1.02]"
+        >
+          <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10 bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-sm">
+            <span className="text-[11px] font-semibold text-white">Classic Clean</span>
+          </div>
+          <div className="w-full h-20 bg-[#1a1a1a] rounded-lg opacity-80 group-hover:opacity-100 flex items-center justify-center">
+            <span className="text-base font-sans text-cyan-400 font-bold">
+              Subtitles
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type WordStyle = {
+  fontFamily?: string;
+  fontWeight?: number;
+  textSize?: number;
+  color?: string;
+};
+
 type WordItem = {
   id: string;
   text: string;
   start: number;
   end: number;
+  position?: Position;
+  style?: WordStyle;
 };
+
+type Position = { x: number; y: number };
+type SavedPosition = Position & { id: string; scope: "group" | "word" };
 
 type CaptionItem = {
   id: string;
@@ -18,6 +179,7 @@ type CaptionItem = {
   start: number;
   end: number;
   words: WordItem[];
+  position?: Position;
 };
 
 type CaptionJobResponse = {
@@ -43,11 +205,6 @@ type CaptionJobResponse = {
   }>;
   error: string | null;
 };
-
-const SPEAKING_LANGUAGES = ["urdu", "urdu_english_mix"] as const;
-const CAPTION_LANGUAGES = ["urdu", "roman_urdu"] as const;
-type SpeakingLanguage = (typeof SPEAKING_LANGUAGES)[number];
-type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
 
 const containsRtlText = (value: string) =>
   [...value].some((character) => /[\u0590-\u08ff]/u.test(character));
@@ -152,39 +309,53 @@ function CaptionEditorContent() {
   // Video and Time State
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
+  const groupOverlayRef = useRef<HTMLDivElement>(null);
+  const wordOverlayRef = useRef<HTMLDivElement>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
-  
+
   // Data State
   const [captions, setCaptions] = useState<CaptionItem[]>([]);
   const [captionError, setCaptionError] = useState<string | null>(null);
   const [isLoadingCaptions, setIsLoadingCaptions] = useState(Boolean(videoId));
   const [jobStatus, setJobStatus] = useState<CaptionJobResponse | null>(null);
-  const [isRetrying, setIsRetrying] = useState(false);
   const [retryRequest, setRetryRequest] = useState(0);
-  
+
   // Editor State
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
-  const [exportState, setExportState] = useState<{ status: 'idle' | 'processing' | 'done' | 'error', progress: number, url?: string, error?: string }>({ status: 'idle', progress: 0 });
+  const [exportState, setExportState] = useState<{
+    status: "idle" | "processing" | "done" | "error";
+    progress: number;
+    url?: string;
+    error?: string;
+  }>({ status: "idle", progress: 0 });
   const [timelineZoom, setTimelineZoom] = useState(1);
-  const [captionPosition, setCaptionPosition] = useState({ x: 50, y: 80 }); // Percentages
+  const [captionPosition, setCaptionPosition] = useState({ x: 50, y: 80 });
   const [isDraggingCaption, setIsDraggingCaption] = useState(false);
+  const [positionMode, setPositionMode] = useState<"group" | "word">("group");
+  const [selectedWordId, setSelectedWordId] = useState<string | null>(null);
+  const [videoFrame, setVideoFrame] = useState<DOMRect | null>(null);
+  const editVersionRef = useRef(0);
+  const savedPositionsRef = useRef<Map<string, SavedPosition>>(new Map());
+  const [editsLoaded, setEditsLoaded] = useState(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveChainRef = useRef(Promise.resolve());
 
   // UI / Styling States
-  const [activeRightTab, setActiveRightTab] = useState("Text");
+  const [activeRightTab, setActiveRightTab] = useState<"Text" | "Templates" | "Transitions">("Text");
   const [showCaptionTools, setShowCaptionTools] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
-  const [contextMenu, setContextMenu] = useState<{ visible: boolean; x: number; y: number; word: string } | null>(null);
-  
+
   const [wordsPerPage, setWordsPerPage] = useState(6);
   const [fontFamily, setFontFamily] = useState("sans-serif");
   const [fontWeight, setFontWeight] = useState(700);
   const [textSize, setTextSize] = useState(38);
+  const [fittedFontSize, setFittedFontSize] = useState(38);
   const [letterSpacing, setLetterSpacing] = useState(0);
   const [lineHeight, setLineHeight] = useState(1.1);
   const [textAlign, setTextAlign] = useState<"left" | "center" | "right">("center");
@@ -192,40 +363,6 @@ function CaptionEditorContent() {
   const [primaryColor, setPrimaryColor] = useState("#FFFFFF");
   const [emphasisColor, setEmphasisColor] = useState("#22c55e");
   const [activeTransition, setActiveTransition] = useState("Fade");
-  const [presets, setPresets] = useState<{name: string, style: any}[]>([]);
-  
-  const speakingLanguage = (
-    SPEAKING_LANGUAGES.includes(searchParams.get("speakingLanguage") as SpeakingLanguage)
-      ? searchParams.get("speakingLanguage")
-      : "urdu"
-  ) as SpeakingLanguage;
-  const captionLanguage = (
-    CAPTION_LANGUAGES.includes(searchParams.get("captionLanguage") as CaptionLanguage)
-      ? searchParams.get("captionLanguage")
-      : "roman_urdu"
-  ) as CaptionLanguage;
-
-  const retryCaptionGeneration = async () => {
-    if (!videoId || isRetrying) return;
-    setIsRetrying(true);
-    setCaptionError(null);
-    setIsLoadingCaptions(true);
-    try {
-      await apiFetch<CaptionJobResponse>(`/api/videos/${videoId}/captions`, {
-        method: "POST",
-        body: JSON.stringify({
-          speaking_language: speakingLanguage,
-          caption_language: captionLanguage,
-        }),
-      });
-      setRetryRequest((request) => request + 1);
-    } catch (error) {
-      setIsLoadingCaptions(false);
-      setCaptionError(error instanceof ApiError ? error.message : "Unable to retry caption generation.");
-    } finally {
-      setIsRetrying(false);
-    }
-  };
 
   useEffect(() => {
     if (!videoId) {
@@ -237,11 +374,15 @@ function CaptionEditorContent() {
 
     let isCancelled = false;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
-    const stopPolling = () => { if (pollTimer) clearInterval(pollTimer); };
+    const stopPolling = () => {
+      if (pollTimer) clearInterval(pollTimer);
+    };
 
     const loadPlaybackVideo = async () => {
       try {
-        const data = await apiFetch<{ video_id: string; video_url: string }>(`/api/videos/${videoId}/playback-url`);
+        const data = await apiFetch<{ video_id: string; video_url: string }>(
+          `/api/videos/${videoId}/playback-url`
+        );
         if (isCancelled) return;
         if (!data?.video_url) throw new Error("Playback URL was not returned by the backend.");
         setVideoSrc(data.video_url);
@@ -258,7 +399,17 @@ function CaptionEditorContent() {
         const data = await apiFetch<CaptionJobResponse>(`/api/videos/${videoId}/captions`);
         if (isCancelled) return;
         setJobStatus(data);
-        setCaptions(normalizeCaptionSegments(data.captions));
+        const normalized = normalizeCaptionSegments(data.captions);
+        setCaptions(
+          normalized.map((caption) => ({
+            ...caption,
+            position: savedPositionsRef.current.get(caption.id) ?? caption.position,
+            words: caption.words.map((word) => ({
+              ...word,
+              position: savedPositionsRef.current.get(word.id) ?? word.position,
+            })),
+          }))
+        );
         setCaptionError(null);
 
         if (data.status === "completed") {
@@ -309,6 +460,72 @@ function CaptionEditorContent() {
     };
   }, [videoId, retryRequest]);
 
+  useEffect(() => {
+    if (!videoId) return;
+    let cancelled = false;
+    setEditsLoaded(false);
+    void apiFetch<{ positions: SavedPosition[]; version: number }>(
+      `/api/videos/${videoId}/caption-edits`
+    )
+      .then((data) => {
+        if (cancelled) return;
+        const positions = new Map(data.positions.map((item) => [item.id, item]));
+        savedPositionsRef.current = positions;
+        setCaptions((items) =>
+          items.map((caption) => ({
+            ...caption,
+            position: positions.get(caption.id) ?? caption.position,
+            words: caption.words.map((word) => ({
+              ...word,
+              position: positions.get(word.id) ?? word.position,
+            })),
+          }))
+        );
+        editVersionRef.current = data.version;
+        setEditsLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) setCaptionError("Saved caption positions could not be loaded.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [videoId]);
+
+  useEffect(() => {
+    if (!videoId || !editsLoaded || captions.length === 0) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      const positions: SavedPosition[] = [];
+      captions.forEach((caption) => {
+        if (caption.position) positions.push({ id: caption.id, scope: "group", ...caption.position });
+        caption.words.forEach((word) => {
+          if (word.position) positions.push({ id: word.id, scope: "word", ...word.position });
+        });
+      });
+      saveChainRef.current = saveChainRef.current
+        .then(() =>
+          apiFetch<{ version: number }>(`/api/videos/${videoId}/caption-edits`, {
+            method: "PUT",
+            body: JSON.stringify({ positions, version: editVersionRef.current }),
+          })
+        )
+        .then((data) => {
+          editVersionRef.current = data.version;
+        })
+        .catch((error) => {
+          setCaptionError(
+            error instanceof ApiError && error.status === 409
+              ? "Caption positions changed elsewhere. Reload this editor before continuing."
+              : "Caption positions could not be saved."
+          );
+        });
+    }, 350);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [captions, editsLoaded, videoId]);
+
   const handleVideoError = () => {
     setVideoError("The uploaded video could not be loaded.");
     setVideoSrc(null);
@@ -319,8 +536,40 @@ function CaptionEditorContent() {
   };
 
   const handleLoadedMetadata = () => {
-    if (videoRef.current) setDuration(videoRef.current.duration);
+    if (videoRef.current) {
+      setDuration(videoRef.current.duration);
+      updateVideoFrame();
+    }
   };
+
+  const updateVideoFrame = () => {
+    const video = videoRef.current;
+    const container = previewContainerRef.current;
+    if (!video || !container || !video.videoWidth || !video.videoHeight) return;
+    const bounds = container.getBoundingClientRect();
+    const scale = Math.min(bounds.width / video.videoWidth, bounds.height / video.videoHeight);
+    const width = video.videoWidth * scale;
+    const height = video.videoHeight * scale;
+    setVideoFrame(
+      new DOMRect(
+        bounds.left + (bounds.width - width) / 2,
+        bounds.top + (bounds.height - height) / 2,
+        width,
+        height
+      )
+    );
+  };
+
+  useEffect(() => {
+    updateVideoFrame();
+    const observer = new ResizeObserver(updateVideoFrame);
+    if (previewContainerRef.current) observer.observe(previewContainerRef.current);
+    window.addEventListener("resize", updateVideoFrame);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateVideoFrame);
+    };
+  }, [videoSrc, duration]);
 
   const jumpToTime = (time: number) => {
     if (videoRef.current) {
@@ -357,13 +606,12 @@ function CaptionEditorContent() {
     }
   };
 
-  // Caption Editing & Timing Logic
   const handleUpdateCaption = (id: string, updates: Partial<CaptionItem>) => {
-    setCaptions(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    setCaptions((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
   };
 
   const handleDeleteCaption = (id: string) => {
-    setCaptions(prev => prev.filter(c => c.id !== id));
+    setCaptions((prev) => prev.filter((c) => c.id !== id));
     if (selectedCaptionId === id) setSelectedCaptionId(null);
   };
 
@@ -375,46 +623,142 @@ function CaptionEditorContent() {
       text: "New Caption",
       start,
       end,
-      words: [{ id: `w-${Date.now()}`, text: "New Caption", start, end }]
+      words: [{ id: `w-${Date.now()}`, text: "New Caption", start, end }],
     };
-    setCaptions(prev => [...prev, newCap].sort((a, b) => a.start - b.start));
+    setCaptions((prev) => [...prev, newCap].sort((a, b) => a.start - b.start));
     setSelectedCaptionId(newCap.id);
   };
 
   const handleCaptionTextChange = (id: string, newText: string) => {
-    const caption = captions.find(c => c.id === id);
+    const caption = captions.find((c) => c.id === id);
     if (!caption) return;
     const rawWords = newText.split(/\s+/).filter(Boolean);
     const totalDuration = caption.end - caption.start;
     const durationPerWord = rawWords.length > 0 ? totalDuration / rawWords.length : totalDuration;
-    
+
     const newWords = rawWords.map((word, wIdx) => ({
-      id: `${caption.id}-w-${wIdx}`,
+      id: caption.words[wIdx]?.id ?? `${caption.id}-w-${wIdx}`,
       text: word,
-      start: caption.start + (wIdx * durationPerWord),
-      end: caption.start + ((wIdx + 1) * durationPerWord),
+      start: caption.start + wIdx * durationPerWord,
+      end: caption.start + (wIdx + 1) * durationPerWord,
+      position: caption.words[wIdx]?.position,
+      style: caption.words[wIdx]?.style,
     }));
     handleUpdateCaption(id, { text: newText, words: newWords });
   };
 
-  // Drag to Move Words (F5)
-  const handleDragStart = (e: React.MouseEvent) => {
+  const activeCaption = useMemo(() => {
+    return captions.find((c) => currentTime >= c.start && currentTime <= c.end);
+  }, [captions, currentTime]);
+
+  const currentDisplayState = useMemo(() => {
+    if (!activeCaption || activeCaption.words.length === 0) return null;
+    let activeWordIndex = activeCaption.words.findIndex(
+      (w) => currentTime >= w.start && currentTime <= w.end
+    );
+    if (activeWordIndex === -1) {
+      for (let i = activeCaption.words.length - 1; i >= 0; i--) {
+        if (currentTime >= activeCaption.words[i].start) {
+          activeWordIndex = i;
+          break;
+        }
+      }
+    }
+    if (activeWordIndex === -1) activeWordIndex = 0;
+    const chunkIndex = Math.floor(activeWordIndex / wordsPerPage);
+    const startIndex = chunkIndex * wordsPerPage;
+    const visibleWords = activeCaption.words.slice(startIndex, startIndex + wordsPerPage);
+    const activeWordIdInChunk = activeCaption.words[activeWordIndex]?.id;
+
+    return { visibleWords, activeWordIdInChunk, chunkIndex };
+  }, [activeCaption, currentTime, wordsPerPage]);
+
+  const selectedVisibleWord = useMemo(() => {
+    if (positionMode !== "word" || !selectedWordId || !currentDisplayState) return null;
+    return currentDisplayState.visibleWords.find((word) => word.id === selectedWordId) || null;
+  }, [positionMode, selectedWordId, currentDisplayState]);
+
+  useEffect(() => {
+    if (positionMode === "word" && selectedWordId) {
+      if (!selectedVisibleWord) {
+        setSelectedWordId(null);
+      }
+    }
+  }, [positionMode, selectedWordId, selectedVisibleWord]);
+
+  const handleUpdateSelectedWordStyle = (updates: Partial<WordStyle>) => {
+    if (positionMode !== "word" || !selectedWordId || !activeCaption) return;
+
+    setCaptions((prev) =>
+      prev.map((caption) => {
+        if (caption.id !== activeCaption.id) return caption;
+        return {
+          ...caption,
+          words: caption.words.map((w) =>
+            w.id === selectedWordId ? { ...w, style: { ...w.style, ...updates } } : w
+          ),
+        };
+      })
+    );
+  };
+
+  const handleDragStart = (e: React.MouseEvent, wordId?: string) => {
+    e.stopPropagation();
+    if (wordId) {
+      setSelectedWordId(wordId);
+      setCaptions((prev) =>
+        prev.map((caption) => {
+          if (!activeCaption || caption.id !== activeCaption.id) return caption;
+          const targetWord = caption.words.find((w) => w.id === wordId);
+          if (targetWord && !targetWord.position) {
+            const defaultPos = caption.position ?? captionPosition;
+            return {
+              ...caption,
+              words: caption.words.map((w) => (w.id === wordId ? { ...w, position: defaultPos } : w)),
+            };
+          }
+          return caption;
+        })
+      );
+    }
     setIsDraggingCaption(true);
   };
 
   const handleDragMove = (e: React.MouseEvent) => {
-    if (!isDraggingCaption || !previewContainerRef.current) return;
-    const rect = previewContainerRef.current.getBoundingClientRect();
-    const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
-    setCaptionPosition({ x, y });
+    if (!isDraggingCaption || !videoFrame || !activeCaption) return;
+    const rect = videoFrame;
+    const targetRef = positionMode === "word" ? wordOverlayRef : groupOverlayRef;
+    const box = targetRef.current?.getBoundingClientRect();
+
+    const halfWidth = box && rect.width ? (box.width / rect.width) * 50 : 2;
+    const halfHeight = box && rect.height ? (box.height / rect.height) * 50 : 2;
+
+    const rawX = ((e.clientX - rect.left) / rect.width) * 100;
+    const rawY = ((e.clientY - rect.top) / rect.height) * 100;
+
+    const x = Math.max(halfWidth, Math.min(100 - halfWidth, rawX));
+    const y = Math.max(halfHeight, Math.min(100 - halfHeight, rawY));
+
+    setCaptions((items) =>
+      items.map((caption) => {
+        if (caption.id !== activeCaption.id) return caption;
+        if (positionMode === "word" && selectedWordId) {
+          return {
+            ...caption,
+            words: caption.words.map((word) =>
+              word.id === selectedWordId ? { ...word, position: { x, y } } : word
+            ),
+          };
+        }
+        return { ...caption, position: { x, y } };
+      })
+    );
   };
 
   const handleDragEnd = () => {
     setIsDraggingCaption(false);
   };
 
-  // Ask the backend to burn the current editor state into a separate MP4.
   const handleExport = async () => {
     if (!videoId || captions.length === 0) {
       setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
@@ -423,31 +767,46 @@ function CaptionEditorContent() {
 
     setExportState({ status: "processing", progress: 0 });
     try {
-      const exportResult = await apiFetch<{ export_url: string; file_name: string }>(`/api/videos/${videoId}/export`, {
-        method: "POST",
-        body: JSON.stringify({
-          captions: captions.map((caption) => ({
-            start: caption.start,
-            end: caption.end,
-            text: caption.text,
-            words: caption.words.map((word) => ({ word: word.text, start: word.start, end: word.end })),
-          })),
-          style: {
-            font_family: fontFamily,
-            font_weight: fontWeight,
-            text_size: textSize,
-            letter_spacing: letterSpacing,
-            line_height: lineHeight,
-            text_align: textAlign,
-            text_case: textCase,
-            primary_color: primaryColor,
-            emphasis_color: emphasisColor,
-            words_per_page: wordsPerPage,
-            caption_position_x: captionPosition.x,
-            caption_position_y: captionPosition.y,
-          },
-        }),
-      });
+      const exportResult = await apiFetch<{ export_url: string; file_name: string }>(
+        `/api/videos/${videoId}/export`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            captions: captions.map((caption) => ({
+              start: caption.start,
+              end: caption.end,
+              text: caption.text,
+              position_x: caption.position?.x,
+              position_y: caption.position?.y,
+              words: caption.words.map((word) => ({
+                word: word.text,
+                start: word.start,
+                end: word.end,
+                position_x: word.position?.x,
+                position_y: word.position?.y,
+                font_family: word.style?.fontFamily,
+                font_weight: word.style?.fontWeight,
+                text_size: word.style?.textSize,
+                color: word.style?.color,
+              })),
+            })),
+            style: {
+              font_family: fontFamily,
+              font_weight: fontWeight,
+              text_size: textSize,
+              letter_spacing: letterSpacing,
+              line_height: lineHeight,
+              text_align: textAlign,
+              text_case: textCase,
+              primary_color: primaryColor,
+              emphasis_color: emphasisColor,
+              words_per_page: wordsPerPage,
+              caption_position_x: captionPosition.x,
+              caption_position_y: captionPosition.y,
+            },
+          }),
+        }
+      );
       if (!exportResult.export_url) {
         throw new Error("The backend did not return a captioned video.");
       }
@@ -467,67 +826,77 @@ function CaptionEditorContent() {
     }
   };
 
-  // Save Preset (F10)
-  const handleSavePreset = () => {
-    const newPreset = {
-      name: `Preset ${presets.length + 1}`,
-      style: { fontFamily, fontWeight, textSize, letterSpacing, lineHeight, textAlign, textCase, primaryColor, emphasisColor, activeTransition }
-    };
-    setPresets([...presets, newPreset]);
+  const applyTemplateStyle = (style: Partial<TemplateStyle>) => {
+    if (style.fontFamily) setFontFamily(style.fontFamily);
+    if (style.fontWeight) setFontWeight(style.fontWeight);
+    if (style.textSize) setTextSize(style.textSize);
+    if (style.letterSpacing !== undefined) setLetterSpacing(style.letterSpacing);
+    if (style.lineHeight !== undefined) setLineHeight(style.lineHeight);
+    if (style.textAlign) setTextAlign(style.textAlign);
+    if (style.textCase) setTextCase(style.textCase);
+    if (style.primaryColor) setPrimaryColor(style.primaryColor);
+    if (style.emphasisColor) setEmphasisColor(style.emphasisColor);
+    if (style.activeTransition) setActiveTransition(style.activeTransition);
   };
 
-  const applyPreset = (style: any) => {
-    setFontFamily(style.fontFamily);
-    setFontWeight(style.fontWeight);
-    setTextSize(style.textSize);
-    setLetterSpacing(style.letterSpacing);
-    setLineHeight(style.lineHeight);
-    setTextAlign(style.textAlign);
-    setTextCase(style.textCase);
-    setPrimaryColor(style.primaryColor);
-    setEmphasisColor(style.emphasisColor);
-    setActiveTransition(style.activeTransition);
-  };
-
-  // Playback Active State
-  const activeCaption = useMemo(() => {
-    return captions.find((c) => currentTime >= c.start && currentTime <= c.end);
-  }, [captions, currentTime]);
-
-  const currentDisplayState = useMemo(() => {
-    if (!activeCaption || activeCaption.words.length === 0) return null;
-    let activeWordIndex = activeCaption.words.findIndex(w => currentTime >= w.start && currentTime <= w.end);
-    if (activeWordIndex === -1) {
-      for (let i = activeCaption.words.length - 1; i >= 0; i--) {
-        if (currentTime >= activeCaption.words[i].start) { activeWordIndex = i; break; }
-      }
+  useEffect(() => {
+    const box = groupOverlayRef.current;
+    if (!box || !videoFrame || !activeCaption) return;
+    const measured = box.getBoundingClientRect();
+    const fitRatio = Math.min(1, videoFrame.width / measured.width, videoFrame.height / measured.height);
+    const nextSize = Math.max(12, Math.floor(textSize * fitRatio));
+    if (Math.abs(nextSize - fittedFontSize) > 0.5) {
+      setFittedFontSize(nextSize);
     }
-    if (activeWordIndex === -1) activeWordIndex = 0;
-    const chunkIndex = Math.floor(activeWordIndex / wordsPerPage);
-    const startIndex = chunkIndex * wordsPerPage;
-    const visibleWords = activeCaption.words.slice(startIndex, startIndex + wordsPerPage);
-    const activeWordIdInChunk = activeCaption.words[activeWordIndex]?.id;
+  }, [
+    activeCaption,
+    currentDisplayState,
+    fittedFontSize,
+    fontFamily,
+    fontWeight,
+    letterSpacing,
+    lineHeight,
+    textCase,
+    textSize,
+    videoFrame,
+    wordsPerPage,
+  ]);
 
-    return { visibleWords, activeWordIdInChunk, chunkIndex };
-  }, [activeCaption, currentTime, wordsPerPage]);
+  const groupDisplayPosition = activeCaption?.position ?? captionPosition;
+
+  const previewFontSize = videoFrame
+    ? fittedFontSize * (videoFrame.height / 1080)
+    : fittedFontSize;
+  const previewLetterSpacing = videoFrame
+    ? letterSpacing * (videoFrame.height / 1080)
+    : letterSpacing;
 
   return (
-    <div 
+    <div
       className="fixed inset-0 z-[100] flex flex-col h-screen bg-[#0e0e0f] text-gray-200 font-sans text-sm overflow-hidden select-none"
-      onClick={() => { setContextMenu(null); setShowMoreMenu(false); setShowHelp(false); }}
+      onClick={() => {
+        setShowMoreMenu(false);
+        setShowHelp(false);
+      }}
       onMouseMove={handleDragMove}
       onMouseUp={handleDragEnd}
       onMouseLeave={handleDragEnd}
     >
-      {/* 1. TOP HEADER (F1) */}
+      {/* 1. TOP HEADER */}
       <header className="h-[60px] border-b border-[#222] bg-[#141415] flex items-center justify-between px-4 shrink-0 z-20">
         <div className="flex items-center gap-3">
-          <button onClick={() => router.push("/dashboard")} className="flex items-center gap-2 px-3 py-1.5 bg-[#1f1f20] hover:bg-neutral-900 border border-[#333] hover:border-green-500/50 rounded-md transition-all text-xs font-medium text-gray-300 hover:text-green-500">
+          <button
+            onClick={() => router.push("/dashboard")}
+            className="flex items-center gap-2 px-3 py-1.5 bg-[#1f1f20] hover:bg-neutral-900 border border-[#333] hover:border-green-500/50 rounded-md transition-all text-xs font-medium text-gray-300 hover:text-green-500"
+          >
             <span>&larr;</span> Back
           </button>
           <div className="relative group">
-            <button 
-              onClick={(e) => { e.stopPropagation(); setShowHelp(!showHelp); }}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowHelp(!showHelp);
+              }}
               className="w-7 h-7 flex items-center justify-center bg-[#1f1f20] hover:bg-neutral-900 border border-[#333] hover:border-green-500/50 rounded-full transition-all font-serif italic text-gray-400 hover:text-green-500"
             >
               i
@@ -542,22 +911,28 @@ function CaptionEditorContent() {
 
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2 px-3 py-1.5 bg-green-500/10 border border-green-500/30 rounded-full text-green-500 text-xs font-medium">
-            <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span> 
-            {exportState.status === 'processing'
+            <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
+            {exportState.status === "processing"
               ? `Exporting ${exportState.progress}%`
-              : exportState.status === 'error'
-                ? exportState.error
-                : 'Transcription ready'}
+              : exportState.status === "error"
+              ? exportState.error
+              : "Transcription ready"}
           </div>
-          <button 
+          <button
             onClick={handleExport}
-            disabled={exportState.status === 'processing'}
+            disabled={exportState.status === "processing"}
             className="px-4 py-1.5 bg-green-500 hover:bg-green-400 text-black font-semibold text-xs rounded-md transition-colors disabled:opacity-50"
           >
-            {exportState.status === 'done' ? 'Download Video' : 'Export Video'}
+            {exportState.status === "done" ? "Download Video" : "Export Video"}
           </button>
           <div className="relative">
-            <button onClick={(e) => { e.stopPropagation(); setShowMoreMenu(!showMoreMenu); }} className="w-8 h-8 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2a2a2b] border border-[#333] rounded-md">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowMoreMenu(!showMoreMenu);
+              }}
+              className="w-8 h-8 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2a2a2b] border border-[#333] rounded-md"
+            >
               <span className="text-gray-400 tracking-widest leading-none mb-1">...</span>
             </button>
             {showMoreMenu && (
@@ -572,19 +947,29 @@ function CaptionEditorContent() {
 
       {/* 2. MAIN WORKSPACE */}
       <div className="flex-1 flex overflow-hidden">
-        {/* --- LEFT SIDEBAR: Captions Panel (RTL Urdu Text Fix) --- */}
+        {/* --- LEFT SIDEBAR: Captions Panel --- */}
         <div className="w-[320px] bg-[#141415] border-r border-[#222] flex flex-col relative shrink-0">
           <div className="h-12 border-b border-[#222] flex items-center justify-between px-4 shrink-0">
             <span className="text-xs font-bold tracking-wider text-gray-400">CAPTIONS ({captions.length})</span>
             <div className="flex items-center gap-3">
               <button
-                onClick={(e) => { e.stopPropagation(); setShowCaptionTools(!showCaptionTools); }}
-                className={`text-xs px-2 py-1 rounded flex items-center gap-1.5 border transition-colors ${showCaptionTools ? "bg-green-500/10 text-green-400 border-green-500/30" : "text-gray-400 border-transparent hover:bg-[#222]"}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowCaptionTools(!showCaptionTools);
+                }}
+                className={`text-xs px-2 py-1 rounded flex items-center gap-1.5 border transition-colors ${
+                  showCaptionTools
+                    ? "bg-green-500/10 text-green-400 border-green-500/30"
+                    : "text-gray-400 border-transparent hover:bg-[#222]"
+                }`}
               >
                 <span>&lt;/&gt;</span> Tools
               </button>
               <span className="text-xs text-gray-500 font-mono">
-                {Math.floor(currentTime / 60).toString().padStart(2, "0")}:{(currentTime % 60).toFixed(2).padStart(5, "0")}
+                {Math.floor(currentTime / 60)
+                  .toString()
+                  .padStart(2, "0")}
+                :{(currentTime % 60).toFixed(2).padStart(5, "0")}
               </span>
             </div>
           </div>
@@ -593,14 +978,28 @@ function CaptionEditorContent() {
             {showCaptionTools && (
               <div className="absolute inset-0 bg-[#141415] z-10 flex flex-col" onClick={(e) => e.stopPropagation()}>
                 <div className="p-4 border-b border-[#222] flex justify-between items-start">
-                  <div><h3 className="font-semibold text-white">Caption tools</h3></div>
-                  <button onClick={() => setShowCaptionTools(false)} className="text-gray-400 hover:text-white p-1">✕</button>
+                  <div>
+                    <h3 className="font-semibold text-white">Caption tools</h3>
+                  </div>
+                  <button onClick={() => setShowCaptionTools(false)} className="text-gray-400 hover:text-white p-1">
+                    ✕
+                  </button>
                 </div>
                 <div className="p-4">
                   <label className="text-xs text-gray-300 mb-2 block">Words per screen</label>
                   <div className="flex gap-2">
                     {[3, 4, 6, 8, 10].map((num) => (
-                      <button key={num} onClick={() => setWordsPerPage(num)} className={`flex-1 py-1.5 rounded text-xs border ${wordsPerPage === num ? "bg-[#2a2a2b] border-[#555] text-white" : "bg-[#1a1a1a] border-[#333] text-gray-400 hover:border-[#444]"}`}>{num}</button>
+                      <button
+                        key={num}
+                        onClick={() => setWordsPerPage(num)}
+                        className={`flex-1 py-1.5 rounded text-xs border ${
+                          wordsPerPage === num
+                            ? "bg-[#2a2a2b] border-[#555] text-white"
+                            : "bg-[#1a1a1a] border-[#333] text-gray-400 hover:border-[#444]"
+                        }`}
+                      >
+                        {num}
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -612,7 +1011,20 @@ function CaptionEditorContent() {
                 const isActive = currentTime >= cap.start && currentTime <= cap.end;
                 const isSelected = selectedCaptionId === cap.id;
                 return (
-                  <div key={cap.id} onClick={() => { jumpToTime(cap.start); setSelectedCaptionId(cap.id); }} className={`border-b border-[#222] p-4 flex gap-3 cursor-pointer transition-colors group ${isSelected ? "bg-[#1a1a1b] border-r-4 border-r-green-500" : isActive ? "bg-[#141415] border-r-4 border-r-green-500/50" : "hover:bg-[#1a1a1b] border-r-4 border-r-transparent"}`}>
+                  <div
+                    key={cap.id}
+                    onClick={() => {
+                      jumpToTime(cap.start);
+                      setSelectedCaptionId(cap.id);
+                    }}
+                    className={`border-b border-[#222] p-4 flex gap-3 cursor-pointer transition-colors group ${
+                      isSelected
+                        ? "bg-[#1a1a1b] border-r-4 border-r-green-500"
+                        : isActive
+                        ? "bg-[#141415] border-r-4 border-r-green-500/50"
+                        : "hover:bg-[#1a1a1b] border-r-4 border-r-transparent"
+                    }`}
+                  >
                     <span className="text-[10px] text-gray-500 mt-1 w-3 text-right">{index + 1}</span>
                     <div className="flex-1 text-right">
                       {isSelected ? (
@@ -632,7 +1044,14 @@ function CaptionEditorContent() {
                           {cap.words.map((wItem) => {
                             const isWordActive = currentTime >= wItem.start && currentTime <= wItem.end;
                             return (
-                              <span key={wItem.id} className={`px-1 py-0.5 rounded transition-all ${isWordActive ? "bg-green-500/20 text-green-400 font-semibold" : "text-gray-300"}`}>{wItem.text}</span>
+                              <span
+                                key={wItem.id}
+                                className={`px-1 py-0.5 rounded transition-all ${
+                                  isWordActive ? "bg-green-500/20 text-green-400 font-semibold" : "text-gray-300"
+                                }`}
+                              >
+                                {wItem.text}
+                              </span>
                             );
                           })}
                         </div>
@@ -645,35 +1064,71 @@ function CaptionEditorContent() {
           </div>
         </div>
 
-        {/* --- CENTER AREA: Video Preview & External Video Controls --- */}
+        {/* --- CENTER AREA: Video Preview & Video Controls --- */}
         <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-4 relative overflow-hidden">
-          <div ref={previewContainerRef} className="relative w-full max-w-[850px] h-[calc(100vh-260px)] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center">
+          <div
+            ref={previewContainerRef}
+            className="relative w-full max-w-[850px] h-[calc(100vh-260px)] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center"
+          >
             {videoSrc ? (
-              <video ref={videoRef} crossOrigin="anonymous" src={videoSrc} className="w-full h-full object-contain" onTimeUpdate={handleTimeUpdate} onLoadedMetadata={handleLoadedMetadata} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onError={handleVideoError} />
+              <video
+                ref={videoRef}
+                crossOrigin="anonymous"
+                src={videoSrc}
+                className="w-full h-full object-contain"
+                onTimeUpdate={handleTimeUpdate}
+                onLoadedMetadata={handleLoadedMetadata}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onError={handleVideoError}
+              />
             ) : (
-              <div className="absolute inset-0 flex items-center justify-center bg-black/70 text-sm text-gray-300 z-10">{videoError ? "Video unavailable" : "Loading uploaded video..."}</div>
+              <div className="absolute inset-0 flex items-center justify-center bg-black/70 text-sm text-gray-300 z-10">
+                {videoError ? "Video unavailable" : "Loading uploaded video..."}
+              </div>
             )}
 
-            {/* F5: Move Words Control Badge */}
+            {/* Mode Toggle Badge */}
             <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-black/60 border border-white/10 px-3 py-1 rounded-full text-[10px] text-gray-300 pointer-events-none z-20">
-              Drag text to move
+              Drag text to move ({positionMode === "group" ? "Group Mode" : "Word Mode"})
+            </div>
+            <div className="absolute top-4 right-4 z-20 flex rounded-md border border-white/10 bg-black/70 p-1 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setPositionMode("group")}
+                className={`rounded px-2 py-1 ${
+                  positionMode === "group" ? "bg-green-500 text-black font-semibold" : "text-gray-300"
+                }`}
+              >
+                Group
+              </button>
+              <button
+                type="button"
+                onClick={() => setPositionMode("word")}
+                className={`rounded px-2 py-1 ${
+                  positionMode === "word" ? "bg-green-500 text-black font-semibold" : "text-gray-300"
+                }`}
+              >
+                Word
+              </button>
             </div>
 
-            {/* LIVE PRECISE TIMED CAPTION OVERLAY (Strictly Bounded Inside Video Frame) */}
+            {/* MAIN CAPTION GROUP OVERLAY */}
             <div
+              ref={groupOverlayRef}
               dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
               className="absolute z-10 flex flex-col items-center justify-center cursor-move select-none p-2"
-              style={{ 
-                left: `${captionPosition.x}%`, 
-                top: `${captionPosition.y}%`, 
-                transform: 'translate(-50%, -50%)', 
-                maxWidth: '90%',
-                maxHeight: '80%',
-                boxSizing: 'border-box',
-                overflow: 'hidden',
-                direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"
+              style={{
+                left: `${groupDisplayPosition.x}%`,
+                top: `${groupDisplayPosition.y}%`,
+                transform: "translate(-50%, -50%)",
+                maxWidth: videoFrame ? `${videoFrame.width}px` : undefined,
+                boxSizing: "border-box",
+                direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
               }}
-              onMouseDown={handleDragStart}
+              onMouseDown={(event) => {
+                if (positionMode === "group") handleDragStart(event);
+              }}
             >
               {currentDisplayState && (
                 <div
@@ -681,37 +1136,120 @@ function CaptionEditorContent() {
                   dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
                   className="transition-all duration-150 drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 w-full text-center"
                   style={{
-                    fontFamily: fontFamily, 
-                    fontSize: `${textSize}px`, 
+                    fontFamily: fontFamily,
+                    fontSize: `${previewFontSize}px`,
                     fontWeight: fontWeight,
-                    letterSpacing: `${letterSpacing}px`, 
-                    lineHeight: lineHeight, 
-                    textAlign: textAlign, 
+                    letterSpacing: `${previewLetterSpacing}px`,
+                    lineHeight: lineHeight,
+                    textAlign: textAlign,
                     textTransform: textCase as any,
                     wordBreak: "break-word",
                     overflowWrap: "anywhere",
                     direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
-                    unicodeBidi: "isolate"
+                    unicodeBidi: "isolate",
                   }}
                 >
                   {currentDisplayState.visibleWords.map((wItem) => {
                     const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
+                    const isCustomMovedWord = Boolean(wItem.position);
+                    const isSelectedAndInWordMode = positionMode === "word" && wItem.id === selectedWordId;
+
+                    const wFontFamily = wItem.style?.fontFamily || fontFamily;
+                    const wFontWeight = wItem.style?.fontWeight || fontWeight;
+                    const wTextSize = wItem.style?.textSize
+                      ? videoFrame
+                        ? wItem.style.textSize * (videoFrame.height / 1080)
+                        : wItem.style.textSize
+                      : previewFontSize;
+                    const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
+
+                    if (isCustomMovedWord && !isSelectedAndInWordMode) {
+                      return (
+                        <span key={wItem.id} className="invisible pointer-events-none" style={{ display: "inline-block" }}>
+                          {wItem.text}
+                        </span>
+                      );
+                    }
+
                     return (
-                      <span key={wItem.id} style={{
-                        color: isWordActive ? emphasisColor : primaryColor,
-                        transform: isWordActive ? "scale(1.08)" : "scale(1)",
-                        transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
-                        display: "inline-block",
-                        textShadow: isWordActive ? `0 0 12px ${emphasisColor}80` : "none",
-                      }}>{wItem.text}</span>
+                      <span
+                        key={wItem.id}
+                        className={isSelectedAndInWordMode ? "invisible pointer-events-none" : undefined}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedWordId(wItem.id);
+                        }}
+                        onMouseDown={(event) => {
+                          if (positionMode === "word") handleDragStart(event, wItem.id);
+                        }}
+                        style={{
+                          fontFamily: wFontFamily,
+                          fontWeight: wFontWeight,
+                          fontSize: `${wTextSize}px`,
+                          color: wColor,
+                          transform: isWordActive ? "scale(1.08)" : "scale(1)",
+                          transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
+                          display: "inline-block",
+                          textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
+                        }}
+                      >
+                        {wItem.text}
+                      </span>
                     );
                   })}
                 </div>
               )}
             </div>
+
+            {/* RENDER ALL INDIVIDUALLY MOVED WORDS IN WORD MODE */}
+            {currentDisplayState?.visibleWords.map((wItem) => {
+              if (!wItem.position) return null;
+              const isSelectedAndActive = positionMode === "word" && wItem.id === selectedWordId;
+              const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
+
+              const wFontFamily = wItem.style?.fontFamily || fontFamily;
+              const wFontWeight = wItem.style?.fontWeight || fontWeight;
+              const wTextSize = wItem.style?.textSize
+                ? videoFrame
+                  ? wItem.style.textSize * (videoFrame.height / 1080)
+                  : wItem.style.textSize
+                : previewFontSize;
+              const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
+
+              return (
+                <div
+                  key={`custom-${wItem.id}`}
+                  ref={isSelectedAndActive ? wordOverlayRef : undefined}
+                  dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
+                  className="absolute z-30 cursor-move select-none p-2"
+                  style={{
+                    left: `${wItem.position.x}%`,
+                    top: `${wItem.position.y}%`,
+                    transform: "translate(-50%, -50%)",
+                    fontFamily: wFontFamily,
+                    fontWeight: wFontWeight,
+                    fontSize: `${wTextSize}px`,
+                    letterSpacing: `${previewLetterSpacing}px`,
+                    lineHeight,
+                    color: wColor,
+                    textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
+                    direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
+                  }}
+                  onMouseDown={(event) => {
+                    if (positionMode === "word") handleDragStart(event, wItem.id);
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setSelectedWordId(wItem.id);
+                  }}
+                >
+                  {wItem.text}
+                </div>
+              );
+            })}
           </div>
 
-          {/* VIDEO CONTROLLER (OUTSIDE VIDEO SCREEN) */}
+          {/* VIDEO CONTROLLER */}
           <div className="mt-3 flex items-center gap-3 bg-[#141415] border border-[#222] px-4 py-2 rounded-full z-20 shadow-xl max-w-[850px] w-full">
             <button
               onClick={togglePlay}
@@ -720,11 +1258,11 @@ function CaptionEditorContent() {
             >
               {isPlaying ? (
                 <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                  <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
+                  <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
                 </svg>
               ) : (
                 <svg className="w-3.5 h-3.5 fill-current ml-0.5" viewBox="0 0 24 24">
-                  <path d="M8 5v14l11-7z"/>
+                  <path d="M8 5v14l11-7z" />
                 </svg>
               )}
             </button>
@@ -750,11 +1288,11 @@ function CaptionEditorContent() {
             >
               {isMuted ? (
                 <svg className="w-3.5 h-3.5 fill-current text-red-400" viewBox="0 0 24 24">
-                  <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>
+                  <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
                 </svg>
               ) : (
                 <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                  <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+                  <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
                 </svg>
               )}
             </button>
@@ -764,8 +1302,16 @@ function CaptionEditorContent() {
         {/* --- RIGHT SIDEBAR: Settings --- */}
         <div className="w-[320px] bg-[#141415] border-l border-[#222] flex flex-col shrink-0">
           <div className="flex border-b border-[#222] pt-2 px-2 shrink-0">
-            {["Text", "Templates", "Transitions"].map((tab) => (
-              <button key={tab} onClick={() => setActiveRightTab(tab)} className={`flex-1 pb-3 text-xs font-medium text-center border-b-2 transition-colors ${activeRightTab === tab ? "border-green-500 text-white" : "border-transparent text-gray-500 hover:text-gray-300"}`}>
+            {(["Text", "Templates", "Transitions"] as const).map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setActiveRightTab(tab)}
+                className={`flex-1 pb-3 text-xs font-medium text-center border-b-2 transition-colors ${
+                  activeRightTab === tab
+                    ? "border-green-500 text-white"
+                    : "border-transparent text-gray-500 hover:text-gray-300"
+                }`}
+              >
                 {tab}
               </button>
             ))}
@@ -774,9 +1320,30 @@ function CaptionEditorContent() {
           <div className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-6">
             {activeRightTab === "Text" && (
               <>
+                <div className="text-xs text-gray-400 bg-neutral-900 p-2 rounded border border-neutral-800 mb-2">
+                  Targeting:{" "}
+                  <strong className="text-green-400">
+                    {positionMode === "word" && selectedWordId ? "Selected Word" : "Global Caption Group"}
+                  </strong>
+                </div>
+
                 <div>
                   <label className="text-xs text-gray-400 block mb-1">Font Family</label>
-                  <select value={fontFamily} onChange={(e) => setFontFamily(e.target.value)} className="w-full bg-[#1a1a1b] border border-[#333] rounded px-3 py-2 text-xs text-white focus:outline-none">
+                  <select
+                    value={
+                      positionMode === "word" && selectedVisibleWord?.style?.fontFamily
+                        ? selectedVisibleWord.style.fontFamily
+                        : fontFamily
+                    }
+                    onChange={(e) => {
+                      if (positionMode === "word" && selectedWordId) {
+                        handleUpdateSelectedWordStyle({ fontFamily: e.target.value });
+                      } else {
+                        setFontFamily(e.target.value);
+                      }
+                    }}
+                    className="w-full bg-[#1a1a1b] border border-[#333] rounded px-3 py-2 text-xs text-white focus:outline-none"
+                  >
                     <option value="sans-serif">Sans Serif</option>
                     <option value="serif">Serif</option>
                     <option value="monospace">Monospace</option>
@@ -784,9 +1351,25 @@ function CaptionEditorContent() {
                     <option value="Anton">Anton</option>
                   </select>
                 </div>
+
                 <div>
                   <label className="text-xs text-gray-400 block mb-1">Font Weight</label>
-                  <select value={fontWeight} onChange={(e) => setFontWeight(Number(e.target.value))} className="w-full bg-[#1a1a1b] border border-[#333] rounded px-3 py-2 text-xs text-white focus:outline-none">
+                  <select
+                    value={
+                      positionMode === "word" && selectedVisibleWord?.style?.fontWeight
+                        ? selectedVisibleWord.style.fontWeight
+                        : fontWeight
+                    }
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (positionMode === "word" && selectedWordId) {
+                        handleUpdateSelectedWordStyle({ fontWeight: val });
+                      } else {
+                        setFontWeight(val);
+                      }
+                    }}
+                    className="w-full bg-[#1a1a1b] border border-[#333] rounded px-3 py-2 text-xs text-white focus:outline-none"
+                  >
                     <option value={400}>Normal (400)</option>
                     <option value={600}>Semi-Bold (600)</option>
                     <option value={700}>Bold (700)</option>
@@ -795,33 +1378,102 @@ function CaptionEditorContent() {
                 </div>
 
                 <div className="space-y-4">
-                  {[
-                    { label: "Size", val: textSize, setVal: setTextSize, min: 10, max: 80, step: 1 },
-                    { label: "Spacing", val: letterSpacing, setVal: setLetterSpacing, min: -5, max: 10, step: 1 },
-                    { label: "Line H", val: lineHeight, setVal: setLineHeight, min: 0.5, max: 2, step: 0.1 }
-                  ].map((slider, i) => (
-                    <div key={i} className="flex items-center gap-4">
-                      <label className="text-xs text-gray-400 w-16">{slider.label}</label>
-                      <input type="range" min={slider.min} max={slider.max} step={slider.step} value={slider.val} onChange={(e) => slider.setVal(Number(e.target.value))} className="flex-1 accent-green-500 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer" />
-                      <span className="text-xs text-right w-6 text-gray-300">{slider.val}</span>
-                    </div>
-                  ))}
+                  <div className="flex items-center gap-4">
+                    <label className="text-xs text-gray-400 w-16">Size</label>
+                    <input
+                      type="range"
+                      min={10}
+                      max={80}
+                      step={1}
+                      value={
+                        positionMode === "word" && selectedVisibleWord?.style?.textSize !== undefined
+                          ? selectedVisibleWord.style.textSize
+                          : textSize
+                      }
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (positionMode === "word" && selectedWordId) {
+                          handleUpdateSelectedWordStyle({ textSize: val });
+                        } else {
+                          setTextSize(val);
+                        }
+                      }}
+                      className="flex-1 accent-green-500 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer"
+                    />
+                    <span className="text-xs text-right w-6 text-gray-300">
+                      {positionMode === "word" && selectedVisibleWord?.style?.textSize !== undefined
+                        ? selectedVisibleWord.style.textSize
+                        : textSize}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-4">
+                    <label className="text-xs text-gray-400 w-16">Spacing</label>
+                    <input
+                      type="range"
+                      min={-5}
+                      max={10}
+                      step={1}
+                      value={letterSpacing}
+                      onChange={(e) => setLetterSpacing(Number(e.target.value))}
+                      className="flex-1 accent-green-500 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer"
+                    />
+                    <span className="text-xs text-right w-6 text-gray-300">{letterSpacing}</span>
+                  </div>
+
+                  <div className="flex items-center gap-4">
+                    <label className="text-xs text-gray-400 w-16">Line H</label>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2}
+                      step={0.1}
+                      value={lineHeight}
+                      onChange={(e) => setLineHeight(Number(e.target.value))}
+                      className="flex-1 accent-green-500 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer"
+                    />
+                    <span className="text-xs text-right w-6 text-gray-300">{lineHeight}</span>
+                  </div>
                 </div>
 
                 <div className="space-y-3 pt-4 border-t border-[#222]">
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-gray-400">Alignment</label>
                     <div className="flex gap-1">
-                      {(["left", "center", "right"] as const).map(a => (
-                        <button key={a} onClick={() => setTextAlign(a)} className={`px-2 py-1 rounded text-xs border ${textAlign === a ? 'bg-green-500 text-black border-green-500' : 'bg-[#1a1a1b] border-[#333] text-gray-400'}`}>{a.charAt(0).toUpperCase()}</button>
+                      {(["left", "center", "right"] as const).map((a) => (
+                        <button
+                          key={a}
+                          onClick={() => setTextAlign(a)}
+                          className={`px-2 py-1 rounded text-xs border ${
+                            textAlign === a
+                              ? "bg-green-500 text-black border-green-500"
+                              : "bg-[#1a1a1b] border-[#333] text-gray-400"
+                          }`}
+                        >
+                          {a.charAt(0).toUpperCase()}
+                        </button>
                       ))}
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-gray-400">Case</label>
                     <div className="flex gap-1">
-                      {[{id:"none", l:"Aa"}, {id:"uppercase", l:"AA"}, {id:"lowercase", l:"aa"}].map(c => (
-                        <button key={c.id} onClick={() => setTextCase(c.id)} className={`px-2 py-1 rounded text-xs border ${textCase === c.id ? 'bg-green-500 text-black border-green-500' : 'bg-[#1a1a1b] border-[#333] text-gray-400'}`}>{c.l}</button>
+                      {[
+                        { id: "none", l: "Aa" },
+                        { id: "uppercase", l: "AA" },
+                        { id: "lowercase", l: "aa" },
+                      ].map((c) => (
+                        <button
+                          key={c.id}
+                          onClick={() => setTextCase(c.id)}
+                          className={`px-2 py-1 rounded text-xs border ${
+                            textCase === c.id
+                              ? "bg-green-500 text-black border-green-500"
+                              : "bg-[#1a1a1b] border-[#333] text-gray-400"
+                          }`}
+                        >
+                          {c.l}
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -829,52 +1481,42 @@ function CaptionEditorContent() {
 
                 <div className="space-y-3 pt-4 border-t border-[#222]">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs text-gray-400">Primary Color</label>
-                    <input type="color" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} className="w-8 h-8 rounded border-none cursor-pointer bg-transparent" />
+                    <label className="text-xs text-gray-400">
+                      {positionMode === "word" && selectedWordId ? "Word Custom Color" : "Primary Color"}
+                    </label>
+                    <input
+                      type="color"
+                      value={
+                        positionMode === "word" && selectedVisibleWord?.style?.color
+                          ? selectedVisibleWord.style.color
+                          : primaryColor
+                      }
+                      onChange={(e) => {
+                        if (positionMode === "word" && selectedWordId) {
+                          handleUpdateSelectedWordStyle({ color: e.target.value });
+                        } else {
+                          setPrimaryColor(e.target.value);
+                        }
+                      }}
+                      className="w-8 h-8 rounded border-none cursor-pointer bg-transparent"
+                    />
                   </div>
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-gray-400">Highlight Color</label>
-                    <input type="color" value={emphasisColor} onChange={(e) => setEmphasisColor(e.target.value)} className="w-8 h-8 rounded border-none cursor-pointer bg-transparent" />
+                    <input
+                      type="color"
+                      value={emphasisColor}
+                      onChange={(e) => setEmphasisColor(e.target.value)}
+                      className="w-8 h-8 rounded border-none cursor-pointer bg-transparent"
+                    />
                   </div>
                 </div>
               </>
             )}
 
+            {/* TEMPLATES TAB INTEGRATED COMPONENT */}
             {activeRightTab === "Templates" && (
-              <>
-                <div className="flex justify-between items-center mb-4">
-                  <h4 className="text-xs font-bold text-gray-400 tracking-wider uppercase">My Presets</h4>
-                  <button onClick={handleSavePreset} className="text-[10px] px-2 py-1 border border-green-500/40 text-green-500 rounded hover:bg-green-500/10 transition">Save current</button>
-                </div>
-                {presets.length > 0 ? (
-                  <div className="grid grid-cols-2 gap-2 mb-6">
-                    {presets.map((p, i) => (
-                      <button key={i} onClick={() => applyPreset(p.style)} className="p-2 border border-[#333] rounded bg-[#1a1a1b] hover:border-green-500 text-xs text-gray-300 text-left">{p.name}</button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-gray-500 mb-6">Style a template, then save it here.</p>
-                )}
-                
-                <h4 className="text-xs font-bold text-gray-400 tracking-wider uppercase mb-3">Templates</h4>
-                <div onClick={() => applyPreset({ fontFamily: 'Anton', fontWeight: 900, textCase: 'uppercase', primaryColor: '#ffffff', emphasisColor: '#22c55e', activeTransition: 'Zoom'})} className="border border-green-500/50 rounded-xl bg-gradient-to-br from-[#1b2b1a] to-[#0a1209] p-1 overflow-hidden relative cursor-pointer group shadow-[0_0_15px_rgba(34,197,94,0.1)] mb-3">
-                  <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10 bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-sm">
-                    <span className="text-[11px] font-semibold text-white">Impact</span>
-                  </div>
-                  <div className="w-full h-24 bg-[#111] rounded-lg opacity-80 group-hover:opacity-100 flex items-center justify-center">
-                    <span className="text-3xl font-black text-green-500 uppercase tracking-tighter">IMPACT</span>
-                  </div>
-                </div>
-                
-                <div onClick={() => applyPreset({ fontFamily: 'serif', fontWeight: 400, textCase: 'none', primaryColor: '#fde047', emphasisColor: '#ffffff', activeTransition: 'Fade'})} className="border border-[#333] hover:border-green-500/50 rounded-xl bg-[#111] p-1 overflow-hidden relative cursor-pointer group mb-3">
-                  <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10 bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-sm">
-                    <span className="text-[11px] font-semibold text-white">Cinematic</span>
-                  </div>
-                  <div className="w-full h-24 bg-[#1a1a1a] rounded-lg opacity-80 group-hover:opacity-100 flex items-center justify-center">
-                    <span className="text-xl font-serif text-yellow-300">Cinematic</span>
-                  </div>
-                </div>
-              </>
+              <TemplatesTab onApplyStyle={applyTemplateStyle} />
             )}
 
             {activeRightTab === "Transitions" && (
@@ -882,13 +1524,24 @@ function CaptionEditorContent() {
                 <h4 className="text-[10px] font-bold text-gray-500 tracking-wider mb-3 uppercase">Enter Animation</h4>
                 <div className="grid grid-cols-3 gap-2">
                   {[
-                    { id: "None", icon: "—" }, { id: "Cut", icon: "■" }, { id: "Fade", icon: "↘" },
-                    { id: "Pop", icon: "◎" }, { id: "Zoom", icon: "↗" }, { id: "Focus", icon: "◑" },
-                    { id: "Scale", icon: "□" }, { id: "Slide L/R", icon: "↔" }, { id: "Slide U/D", icon: "↕" }
-                  ].map(anim => (
-                    <button 
-                      key={anim.id} onClick={() => setActiveTransition(anim.id)}
-                      className={`flex flex-col items-center justify-center py-4 rounded-xl border transition-all ${activeTransition === anim.id ? "bg-green-500/10 border-green-500 text-green-500" : "bg-[#1a1a1b] border-[#333] text-gray-400 hover:border-[#555]"}`}
+                    { id: "None", icon: "—" },
+                    { id: "Cut", icon: "■" },
+                    { id: "Fade", icon: "↘" },
+                    { id: "Pop", icon: "◎" },
+                    { id: "Zoom", icon: "↗" },
+                    { id: "Focus", icon: "◑" },
+                    { id: "Scale", icon: "□" },
+                    { id: "Slide L/R", icon: "↔" },
+                    { id: "Slide U/D", icon: "↕" },
+                  ].map((anim) => (
+                    <button
+                      key={anim.id}
+                      onClick={() => setActiveTransition(anim.id)}
+                      className={`flex flex-col items-center justify-center py-4 rounded-xl border transition-all ${
+                        activeTransition === anim.id
+                          ? "bg-green-500/10 border-green-500 text-green-500"
+                          : "bg-[#1a1a1b] border-[#333] text-gray-400 hover:border-[#555]"
+                      }`}
                     >
                       <span className="text-lg mb-1">{anim.icon}</span>
                       <span className="text-[10px]">{anim.id}</span>
@@ -900,54 +1553,104 @@ function CaptionEditorContent() {
           </div>
         </div>
       </div>
+
       {/* 3. BOTTOM TIMELINE */}
       <div className="h-[200px] bg-[#111] border-t border-[#222] flex flex-col shrink-0">
         <div className="flex justify-between items-center px-4 py-2 border-b border-[#222] bg-[#141415]">
           <div className="flex items-center gap-6">
-            <button onClick={handleAddCaption} className="text-xs font-semibold px-3 py-1.5 bg-[#222] hover:bg-[#333] text-green-500 rounded flex items-center gap-1.5 transition">
+            <button
+              onClick={handleAddCaption}
+              className="text-xs font-semibold px-3 py-1.5 bg-[#222] hover:bg-[#333] text-green-500 rounded flex items-center gap-1.5 transition"
+            >
               <span>+</span> Caption
             </button>
 
             {selectedCaptionId && (
               <div className="flex items-center gap-4 text-[10px] text-gray-400 font-mono bg-[#1a1a1b] px-3 py-1 rounded border border-[#333]">
-                <span className="text-green-500 font-bold uppercase truncate max-w-[80px]">{selectedCaptionId}</span>
+                <span className="text-green-500 font-bold uppercase truncate max-w-[80px]">
+                  {selectedCaptionId}
+                </span>
                 <div className="flex items-center gap-1">
                   <span>Start</span>
-                  <input type="number" step="0.1" 
-                    value={captions.find(c => c.id === selectedCaptionId)?.start.toFixed(1) || 0}
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={captions.find((c) => c.id === selectedCaptionId)?.start.toFixed(1) || 0}
                     onChange={(e) => handleUpdateCaption(selectedCaptionId, { start: Number(e.target.value) })}
                     className="w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
                   />
                 </div>
                 <div className="flex items-center gap-1">
                   <span>End</span>
-                  <input type="number" step="0.1" 
-                    value={captions.find(c => c.id === selectedCaptionId)?.end.toFixed(1) || 0}
-                    onChange={(e) => handleUpdateCaption(selectedCaptionId, { end: Math.max(captions.find(c => c.id === selectedCaptionId)?.start || 0, Number(e.target.value)) })}
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={captions.find((c) => c.id === selectedCaptionId)?.end.toFixed(1) || 0}
+                    onChange={(e) =>
+                      handleUpdateCaption(selectedCaptionId, {
+                        end: Math.max(
+                          captions.find((c) => c.id === selectedCaptionId)?.start || 0,
+                          Number(e.target.value)
+                        ),
+                      })
+                    }
                     className="w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
                   />
                 </div>
-                <span>Dur <strong className="text-gray-200">{((captions.find(c => c.id === selectedCaptionId)?.end || 0) - (captions.find(c => c.id === selectedCaptionId)?.start || 0)).toFixed(1)}s</strong></span>
-                <button onClick={() => handleDeleteCaption(selectedCaptionId)} className="ml-2 text-red-500 hover:text-red-400 font-bold" title="Delete Caption">✕</button>
+                <span>
+                  Dur{" "}
+                  <strong className="text-gray-200">
+                    {(
+                      (captions.find((c) => c.id === selectedCaptionId)?.end || 0) -
+                      (captions.find((c) => c.id === selectedCaptionId)?.start || 0)
+                    ).toFixed(1)}
+                    s
+                  </strong>
+                </span>
+                <button
+                  onClick={() => handleDeleteCaption(selectedCaptionId)}
+                  className="ml-2 text-red-500 hover:text-red-400 font-bold"
+                  title="Delete Caption"
+                >
+                  ✕
+                </button>
               </div>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            <button onClick={() => setTimelineZoom(z => Math.max(0.5, z - 0.2))} className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400">-</button>
+            <button
+              onClick={() => setTimelineZoom((z) => Math.max(0.5, z - 0.2))}
+              className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400"
+            >
+              -
+            </button>
             <span className="text-[10px] w-10 text-center text-gray-400">{Math.round(timelineZoom * 100)}%</span>
-            <button onClick={() => setTimelineZoom(z => Math.min(3, z + 0.2))} className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400">+</button>
+            <button
+              onClick={() => setTimelineZoom((z) => Math.min(3, z + 0.2))}
+              className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400"
+            >
+              +
+            </button>
           </div>
         </div>
 
         <div className="flex-1 overflow-x-auto relative bg-[#0a0a0a] px-4 pt-6 pb-2 custom-scrollbar">
-          <div className="flex text-[10px] text-gray-600 font-mono absolute top-1" style={{ width: `${Math.max(1000, duration * 20) * timelineZoom}px` }}>
+          <div
+            className="flex text-[10px] text-gray-600 font-mono absolute top-1"
+            style={{ width: `${Math.max(1000, duration * 20) * timelineZoom}px` }}
+          >
             {Array.from({ length: Math.ceil(duration || 60) + 1 }).map((_, i) => (
-              <span key={i} className="absolute" style={{ left: `${(i / (duration || 60)) * 100}%` }}>00:{i.toString().padStart(2, "0")}</span>
+              <span key={i} className="absolute" style={{ left: `${(i / (duration || 60)) * 100}%` }}>
+                00:{i.toString().padStart(2, "0")}
+              </span>
             ))}
           </div>
 
-          <div className="mt-2 flex gap-1 relative items-center h-12 bg-[#1a1a1a] rounded" style={{ width: `${Math.max(1000, duration * 20) * timelineZoom}px` }}>
+          <div
+            className="mt-2 flex gap-1 relative items-center h-12 bg-[#1a1a1a] rounded"
+            style={{ width: `${Math.max(1000, duration * 20) * timelineZoom}px` }}
+          >
             <div
               className="absolute top-0 bottom-0 w-[2px] bg-green-500 z-20 pointer-events-none shadow-[0_0_10px_#22c55e]"
               style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%` }}
@@ -963,31 +1666,50 @@ function CaptionEditorContent() {
               return (
                 <div
                   key={cap.id}
-                  onClick={() => { jumpToTime(cap.start); setSelectedCaptionId(cap.id); }}
-                  className={`absolute h-full border rounded-sm flex items-center px-2 cursor-pointer overflow-hidden transition-colors ${isSelected ? 'bg-green-500/30 border-green-500' : 'bg-[#1b2b1a] border-green-500/40 hover:bg-[#22c55e]/20'}`}
+                  onClick={() => {
+                    jumpToTime(cap.start);
+                    setSelectedCaptionId(cap.id);
+                  }}
+                  className={`absolute h-full border rounded-sm flex items-center px-2 cursor-pointer overflow-hidden transition-colors ${
+                    isSelected
+                      ? "bg-green-500/30 border-green-500"
+                      : "bg-[#1b2b1a] border-green-500/40 hover:bg-[#22c55e]/20"
+                  }`}
                   style={{ left: `${leftPos}%`, width: `${width}%` }}
                 >
-                  <span className="text-[10px] text-white truncate w-full z-10 font-mono" dir="rtl">{cap.text}</span>
+                  <span className="text-[10px] text-white truncate w-full z-10 font-mono" dir="rtl">
+                    {cap.text}
+                  </span>
                 </div>
               );
             })}
           </div>
         </div>
       </div>
-      
-      <style dangerouslySetInnerHTML={{__html: `
+
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
         .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
         .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
         .custom-scrollbar::-webkit-scrollbar-thumb { background: #333; border-radius: 10px; }
         .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #555; }
-      `}} />
+      `,
+        }}
+      />
     </div>
   );
 }
 
 export default function CaptionEditPage() {
   return (
-    <Suspense fallback={<div className="flex h-screen items-center justify-center bg-[#0e0e0f] text-gray-300">Loading caption editor…</div>}>
+    <Suspense
+      fallback={
+        <div className="flex h-screen items-center justify-center bg-[#0e0e0f] text-gray-300">
+          Loading caption editor…
+        </div>
+      }
+    >
       <CaptionEditorContent />
     </Suspense>
   );

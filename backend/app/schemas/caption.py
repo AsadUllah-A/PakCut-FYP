@@ -1,8 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
-from pydantic import model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.core.caption_options import (
     CaptionLanguage,
@@ -15,6 +14,12 @@ class CaptionWord(BaseModel):
     word: str = Field(..., min_length=1)
     start: float = Field(..., ge=0)
     end: float = Field(..., gt=0)
+    position_x: float | None = None
+    position_y: float | None = None
+    font_family: str | None = None
+    font_weight: int | None = None
+    text_size: float | None = None
+    color: str | None = None
 
 
 class CaptionSegment(BaseModel):

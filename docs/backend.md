@@ -22,12 +22,23 @@ Settings are loaded from `.env` with Pydantic Settings. Required values are `SUP
 
 ```powershell
 cd backend
-uvicorn app.main:app --reload
-python -m app.workers.caption_worker
+.\scripts\dev.ps1
 pytest
 ```
 
-The worker command must run separately. No Redis command is applicable to the current implementation.
+`.\scripts\dev.ps1` starts the FastAPI development server with reload and one
+caption worker process. When the server exits (including Ctrl+C), the launcher
+stops the worker it started. Do not run the worker module separately when using
+this command. No Redis command is applicable to the current implementation.
+
+The worker remains a separate process rather than a FastAPI lifespan task. This
+keeps Uvicorn's reload supervisor from creating duplicate workers and keeps
+caption processing isolated from API request handling.
+
+Caption-job migrations must be applied to the Supabase project. The migration
+`supabase/migrations/20261024124700_disable_caption_job_retries.sql` makes
+processing failures terminal `failed` jobs, so failed jobs are not
+automatically re-queued.
 
 ## Authorization and errors
 

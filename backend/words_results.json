@@ -1,0 +1,181 @@
+[
+  {
+    "model": "openai/gpt-oss-120b",
+    "segment": 0,
+    "n_words": 12,
+    "ok_runs": 1,
+    "distinct_outputs": 1,
+    "latency_s": [
+      1.1
+    ],
+    "tokens": [
+      240
+    ],
+    "errors": [],
+    "roman": "teen cheezon ka hamari zindagi mein ana bohat zaroori hai shah ji",
+    "mapping": [
+      {
+        "urdu": "تین",
+        "roman": "teen"
+      },
+      {
+        "urdu": "چیزوں",
+        "roman": "cheezon"
+      },
+      {
+        "urdu": "کا",
+        "roman": "ka"
+      },
+      {
+        "urdu": "ہماری",
+        "roman": "hamari"
+      },
+      {
+        "urdu": "زندگی",
+        "roman": "zindagi"
+      },
+      {
+        "urdu": "میں",
+        "roman": "mein"
+      },
+      {
+        "urdu": "آنا",
+        "roman": "ana"
+      },
+      {
+        "urdu": "بہت",
+        "roman": "bohat"
+      },
+      {
+        "urdu": "ضروری",
+        "roman": "zaroori"
+      },
+      {
+        "urdu": "ہے",
+        "roman": "hai"
+      },
+      {
+        "urdu": "شاہ",
+        "roman": "shah"
+      },
+      {
+        "urdu": "جی",
+        "roman": "ji"
+      }
+    ]
+  },
+  {
+    "model": "openai/gpt-oss-120b",
+    "segment": 1,
+    "n_words": 7,
+    "ok_runs": 1,
+    "distinct_outputs": 1,
+    "latency_s": [
+      1.79
+    ],
+    "tokens": [
+      257
+    ],
+    "errors": [],
+    "roman": "galt log, galt raste aur galt halat",
+    "mapping": [
+      {
+        "urdu": "گلت",
+        "roman": "galt"
+      },
+      {
+        "urdu": "لوگ،",
+        "roman": "log,"
+      },
+      {
+        "urdu": "گلت",
+        "roman": "galt"
+      },
+      {
+        "urdu": "رستے",
+        "roman": "raste"
+      },
+      {
+        "urdu": "اور",
+        "roman": "aur"
+      },
+      {
+        "urdu": "گلت",
+        "roman": "galt"
+      },
+      {
+        "urdu": "حالات",
+        "roman": "halat"
+      }
+    ]
+  },
+  {
+    "model": "openai/gpt-oss-120b",
+    "segment": 2,
+    "n_words": 13,
+    "ok_runs": 1,
+    "distinct_outputs": 1,
+    "latency_s": [
+      1.12
+    ],
+    "tokens": [
+      287
+    ],
+    "errors": [],
+    "roman": "kyunke yehi hai jo humein batate hain ke asl mein sahi kya hai",
+    "mapping": [
+      {
+        "urdu": "کیونکہ",
+        "roman": "kyunke"
+      },
+      {
+        "urdu": "یہی",
+        "roman": "yehi"
+      },
+      {
+        "urdu": "ہے",
+        "roman": "hai"
+      },
+      {
+        "urdu": "جو",
+        "roman": "jo"
+      },
+      {
+        "urdu": "ہمیں",
+        "roman": "humein"
+      },
+      {
+        "urdu": "بتاتے",
+        "roman": "batate"
+      },
+      {
+        "urdu": "ہیں",
+        "roman": "hain"
+      },
+      {
+        "urdu": "کہ",
+        "roman": "ke"
+      },
+      {
+        "urdu": "اصل",
+        "roman": "asl"
+      },
+      {
+        "urdu": "میں",
+        "roman": "mein"
+      },
+      {
+        "urdu": "صحیح",
+        "roman": "sahi"
+      },
+      {
+        "urdu": "کیا",
+        "roman": "kya"
+      },
+      {
+        "urdu": "ہے",
+        "roman": "hai"
+      }
+    ]
+  }
+]

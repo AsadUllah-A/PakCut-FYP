@@ -392,18 +392,16 @@ anonymous or authenticated browser roles.
 Install FFmpeg and make both `ffmpeg.exe` and `ffprobe.exe` available on
 `PATH`, or set `FFMPEG_BINARY` and `FFPROBE_BINARY` to absolute paths.
 
-From the backend directory, start the API and worker in separate PowerShell
-windows:
+From the backend directory, start the API and worker together:
 
 ```powershell
 cd D:\PakCut-FYP\backend
-.\venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+.\scripts\dev.ps1
 ```
 
-```powershell
-cd D:\PakCut-FYP\backend
-.\venv\Scripts\python.exe -m app.workers.caption_worker
-```
+The launcher starts one worker alongside the reloading API and stops that
+worker when the API exits. Do not start `app.workers.caption_worker` separately
+when using the launcher.
 
 The Supabase caption migrations must be applied before creating jobs. The
 backend needs its Supabase service-role configuration, and the frontend needs

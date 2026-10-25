@@ -60,20 +60,13 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-uvicorn app.main:app --reload
+.\scripts\dev.ps1
 ```
 
-The backend loads `.env` from its working directory and requires `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` at import time.
-
-### Caption worker
-
-In a second terminal, with the backend environment active:
-
-```powershell
-cd backend
-.\.venv\Scripts\Activate.ps1
-python -m app.workers.caption_worker
-```
+The development launcher starts the reloading FastAPI server and one caption
+worker process together. When the API exits, the launcher stops the worker it
+started. The backend loads `.env` from its working directory and requires
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` at import time.
 
 ### Frontend
 

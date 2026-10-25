@@ -2,20 +2,27 @@
 
 ## Process topology
 
-The repository defines three independently started application processes:
+The local development workflow uses one launcher for the API and worker, plus
+the frontend process:
 
 ```mermaid
 flowchart TB
-  FE[Next.js dev/server] --> API[uvicorn app.main:app]
+  FE[Next.js dev/server] --> API[uvicorn app.main:app --reload]
   API --> DB[(Supabase Postgres)]
   API --> AUTH[Supabase Auth]
   API --> STORE[Cloudflare R2]
-  Worker[python -m app.workers.caption_worker] --> DB
+  Launcher[backend/scripts/dev.ps1] --> API
+  Launcher --> Worker[caption worker process]
+  Worker --> DB
   Worker --> STORE
   Worker --> MODEL[Local faster-whisper model]
 ```
 
-There is no tracked Compose file, backend container definition, CI workflow, or Redis integration. Production topology is therefore unknown.
+`backend/scripts/dev.ps1` owns the API and one worker process for local
+development and stops the worker when the API process exits. The worker is not
+started by FastAPI, so Uvicorn reloads do not create additional workers.
+There is no tracked Compose file, backend container definition, CI workflow, or
+Redis integration. Production topology is therefore unknown.
 
 ## Request lifecycle
 

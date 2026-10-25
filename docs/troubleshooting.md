@@ -10,7 +10,16 @@ Run from `backend` so `.env` is discovered. Confirm the two required Supabase va
 
 ## Worker is not consuming jobs
 
-Start `python -m app.workers.caption_worker` in a separate backend environment. Confirm the process can reach Supabase and R2, migrations/RPC functions are applied, and the worker log level is appropriate. Redis is not part of this implementation.
+From `backend`, run `.\scripts\dev.ps1`; it starts both the reloading API and
+one caption worker. Confirm the process can reach Supabase and R2,
+migrations/RPC functions are applied, and the worker log level is appropriate.
+Redis is not part of this implementation.
+
+After pulling the caption-job migrations, apply
+`supabase/migrations/20261024124700_disable_caption_job_retries.sql`. Caption
+processing failures are terminal `failed` jobs; they are not automatically
+re-queued. The frontend will then display the persisted error instead of
+polling a job that keeps returning to `queued`.
 
 ## Model or FFmpeg errors
 
