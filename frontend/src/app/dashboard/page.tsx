@@ -234,7 +234,8 @@ export default function DashboardPage() {
         <div className="p-8 md:p-12 max-w-5xl mx-auto w-full space-y-8 mt-4 relative z-10">
           {/* Welcome Box */}
           <div className="bg-neutral-950 border border-neutral-900 rounded-2xl p-8 relative overflow-hidden shadow-sm">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-green-500/10 blur-[100px] rounded-full pointer-events-none"></div>
+            <div className="absolute top-0 right-0 w-64 h-64 bg-green-500/10 blur-[100px] rounded-full pointer-events-none">
+            </div>
 
             <div className="relative z-10">
               <h1 className="text-3xl font-bold text-white mb-2">
@@ -244,8 +245,7 @@ export default function DashboardPage() {
 
               <p className="text-gray-400 text-sm md:text-base">
                 Upload a video to generate Roman Urdu captions, apply
-                AI-assisted editing, refine the styling, and export.
-              </p>
+                AI-assisted editing, refine the styling, and export. </p>
             </div>
           </div>
 
