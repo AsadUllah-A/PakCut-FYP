@@ -245,7 +245,8 @@ export default function DashboardPage() {
 
               <p className="text-gray-400 text-sm md:text-base">
                 Upload a video to generate Roman Urdu captions, apply
-                AI-assisted editing, refine the styling, and export. </p>
+                AI-assisted editing, refine the styling, and export. 
+              </p>
             </div>
           </div>
 

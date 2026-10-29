@@ -4,7 +4,7 @@ import { Suspense, useState, useRef, useEffect, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
 
-// Types for Templates Component
+{/* Types for Templates Component */}
 export type TemplateStyle = {
   fontFamily: string;
   fontWeight: number;
@@ -18,7 +18,7 @@ export type TemplateStyle = {
   activeTransition: string;
 };
 
-// Component for Templates Tab (Can be moved to src/components/caption-editor/TemplatesTab.tsx)
+{/* Component for Templates Tab (Can be moved to src/components/caption-editor/TemplatesTab.tsx) */}
 function TemplatesTab({
   onApplyStyle,
 }: {
