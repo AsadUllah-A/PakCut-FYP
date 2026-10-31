@@ -98,11 +98,7 @@ export default function LoginPage() {
               </span>
             </div>
 
-            {/* Status Badge */}
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-500/10 border border-green-500/20 text-green-400 text-xs font-semibold mb-6">
-              <span className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
-              AI Video Suite Active
-            </div>
+            
 
             {/* Main Headline */}
             <h1 className="text-3xl lg:text-4xl font-extrabold text-white tracking-tight leading-tight mb-4">

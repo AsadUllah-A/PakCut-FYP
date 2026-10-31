@@ -3,156 +3,8 @@
 import { Suspense, useState, useRef, useEffect, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
-
-// Types for Templates Component
-export type TemplateStyle = {
-  fontFamily: string;
-  fontWeight: number;
-  textSize: number;
-  letterSpacing: number;
-  lineHeight: number;
-  textAlign: "left" | "center" | "right";
-  textCase: "none" | "uppercase" | "lowercase";
-  primaryColor: string;
-  emphasisColor: string;
-  activeTransition: string;
-};
-
-// Component for Templates Tab (Can be moved to src/components/caption-editor/TemplatesTab.tsx)
-function TemplatesTab({
-  onApplyStyle,
-}: {
-  onApplyStyle: (style: Partial<TemplateStyle>) => void;
-}) {
-  const [presets, setPresets] = useState<{ name: string; style: Partial<TemplateStyle> }[]>([]);
-
-  const handleSavePreset = () => {
-    const currentStyle: Partial<TemplateStyle> = {
-      fontFamily: "sans-serif",
-      fontWeight: 700,
-      textSize: 38,
-      primaryColor: "#FFFFFF",
-      emphasisColor: "#22c55e",
-    };
-    setPresets((prev) => [
-      ...prev,
-      { name: `Preset ${prev.length + 1}`, style: currentStyle },
-    ]);
-  };
-
-  return (
-    <div className="space-y-6">
-      {/* MY PRESETS */}
-      <div>
-        <div className="flex justify-between items-center mb-3">
-          <h4 className="text-xs font-bold text-gray-400 tracking-wider uppercase">
-            My Presets
-          </h4>
-          <button
-            onClick={handleSavePreset}
-            className="text-[10px] px-2 py-1 border border-green-500/40 text-green-500 rounded hover:bg-green-500/10 transition"
-          >
-            Save current
-          </button>
-        </div>
-        {presets.length > 0 ? (
-          <div className="grid grid-cols-2 gap-2 mb-4">
-            {presets.map((p, i) => (
-              <button
-                key={i}
-                onClick={() => onApplyStyle(p.style)}
-                className="p-2 border border-[#333] rounded bg-[#1a1a1b] hover:border-green-500 text-xs text-gray-300 text-left truncate"
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[11px] text-gray-500 mb-4">
-            Style a template, then save it here.
-          </p>
-        )}
-      </div>
-
-      {/* BUILT-IN TEMPLATES */}
-      <div>
-        <h4 className="text-xs font-bold text-gray-400 tracking-wider uppercase mb-3">
-          Templates
-        </h4>
-
-        {/* Impact Template */}
-        <div
-          onClick={() =>
-            onApplyStyle({
-              fontFamily: "Anton",
-              fontWeight: 900,
-              textCase: "uppercase",
-              primaryColor: "#ffffff",
-              emphasisColor: "#22c55e",
-              activeTransition: "Zoom",
-            })
-          }
-          className="border border-green-500/50 rounded-xl bg-gradient-to-br from-[#1b2b1a] to-[#0a1209] p-1 overflow-hidden relative cursor-pointer group shadow-[0_0_15px_rgba(34,197,94,0.1)] mb-3 transition-transform hover:scale-[1.02]"
-        >
-          <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10 bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-sm">
-            <span className="text-[11px] font-semibold text-white">Impact</span>
-          </div>
-          <div className="w-full h-20 bg-[#111] rounded-lg opacity-80 group-hover:opacity-100 flex items-center justify-center">
-            <span className="text-2xl font-black text-green-500 uppercase tracking-tighter">
-              IMPACT
-            </span>
-          </div>
-        </div>
-
-        {/* Cinematic Template */}
-        <div
-          onClick={() =>
-            onApplyStyle({
-              fontFamily: "serif",
-              fontWeight: 400,
-              textCase: "none",
-              primaryColor: "#fde047",
-              emphasisColor: "#ffffff",
-              activeTransition: "Fade",
-            })
-          }
-          className="border border-[#333] hover:border-green-500/50 rounded-xl bg-[#111] p-1 overflow-hidden relative cursor-pointer group mb-3 transition-transform hover:scale-[1.02]"
-        >
-          <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10 bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-sm">
-            <span className="text-[11px] font-semibold text-white">Cinematic</span>
-          </div>
-          <div className="w-full h-20 bg-[#1a1a1a] rounded-lg opacity-80 group-hover:opacity-100 flex items-center justify-center">
-            <span className="text-lg font-serif text-yellow-300">Cinematic</span>
-          </div>
-        </div>
-
-        {/* Minimal Subtitle Template */}
-        <div
-          onClick={() =>
-            onApplyStyle({
-              fontFamily: "sans-serif",
-              fontWeight: 600,
-              textCase: "none",
-              primaryColor: "#ffffff",
-              emphasisColor: "#00f0ff",
-              activeTransition: "None",
-            })
-          }
-          className="border border-[#333] hover:border-green-500/50 rounded-xl bg-[#111] p-1 overflow-hidden relative cursor-pointer group mb-3 transition-transform hover:scale-[1.02]"
-        >
-          <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10 bg-black/60 px-2 py-0.5 rounded-md backdrop-blur-sm">
-            <span className="text-[11px] font-semibold text-white">Classic Clean</span>
-          </div>
-          <div className="w-full h-20 bg-[#1a1a1a] rounded-lg opacity-80 group-hover:opacity-100 flex items-center justify-center">
-            <span className="text-base font-sans text-cyan-400 font-bold">
-              Subtitles
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
+import TemplatesTab, { TemplateStyle } from "@/components/caption-editor/TemplatesTab";
+import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components/caption-editor/TransitionsTab";
 
 type WordStyle = {
   fontFamily?: string;
@@ -670,7 +522,7 @@ function CaptionEditorContent() {
     const visibleWords = activeCaption.words.slice(startIndex, startIndex + wordsPerPage);
     const activeWordIdInChunk = activeCaption.words[activeWordIndex]?.id;
 
-    return { visibleWords, activeWordIdInChunk, chunkIndex };
+    return { visibleWords, activeWordIdInChunk, chunkIndex, captionId: activeCaption.id };
   }, [activeCaption, currentTime, wordsPerPage]);
 
   const selectedVisibleWord = useMemo(() => {
@@ -727,17 +579,12 @@ function CaptionEditorContent() {
   const handleDragMove = (e: React.MouseEvent) => {
     if (!isDraggingCaption || !videoFrame || !activeCaption) return;
     const rect = videoFrame;
-    const targetRef = positionMode === "word" ? wordOverlayRef : groupOverlayRef;
-    const box = targetRef.current?.getBoundingClientRect();
-
-    const halfWidth = box && rect.width ? (box.width / rect.width) * 50 : 2;
-    const halfHeight = box && rect.height ? (box.height / rect.height) * 50 : 2;
 
     const rawX = ((e.clientX - rect.left) / rect.width) * 100;
     const rawY = ((e.clientY - rect.top) / rect.height) * 100;
 
-    const x = Math.max(halfWidth, Math.min(100 - halfWidth, rawX));
-    const y = Math.max(halfHeight, Math.min(100 - halfHeight, rawY));
+    const x = Math.max(0, Math.min(100, Number(rawX.toFixed(2))));
+    const y = Math.max(0, Math.min(100, Number(rawY.toFixed(2))));
 
     setCaptions((items) =>
       items.map((caption) => {
@@ -767,17 +614,24 @@ function CaptionEditorContent() {
 
     setExportState({ status: "processing", progress: 0 });
     try {
+      const activeVideoWidth = videoRef.current?.videoWidth || 1080;
+      const activeVideoHeight = videoRef.current?.videoHeight || 1920;
+
       const exportResult = await apiFetch<{ export_url: string; file_name: string }>(
         `/api/videos/${videoId}/export`,
         {
           method: "POST",
           body: JSON.stringify({
+            video_meta: {
+              width: activeVideoWidth,
+              height: activeVideoHeight,
+            },
             captions: captions.map((caption) => ({
               start: caption.start,
               end: caption.end,
               text: caption.text,
-              position_x: caption.position?.x,
-              position_y: caption.position?.y,
+              position_x: caption.position?.x ?? captionPosition.x,
+              position_y: caption.position?.y ?? captionPosition.y,
               words: caption.words.map((word) => ({
                 word: word.text,
                 start: word.start,
@@ -803,6 +657,7 @@ function CaptionEditorContent() {
               words_per_page: wordsPerPage,
               caption_position_x: captionPosition.x,
               caption_position_y: captionPosition.y,
+              active_transition: activeTransition,
             },
           }),
         }
@@ -842,6 +697,13 @@ function CaptionEditorContent() {
   useEffect(() => {
     const box = groupOverlayRef.current;
     if (!box || !videoFrame || !activeCaption) return;
+
+    const hasCustomWordSizes = activeCaption.words.some((w) => w.style?.textSize !== undefined);
+    if (hasCustomWordSizes) {
+      setFittedFontSize(textSize);
+      return;
+    }
+
     const measured = box.getBoundingClientRect();
     const fitRatio = Math.min(1, videoFrame.width / measured.width, videoFrame.height / measured.height);
     const nextSize = Math.max(12, Math.floor(textSize * fitRatio));
@@ -903,7 +765,7 @@ function CaptionEditorContent() {
             </button>
             {showHelp && (
               <div className="absolute top-full left-0 mt-2 bg-[#141415] text-gray-300 text-xs p-3 rounded-lg shadow-xl w-64 z-50 border border-green-500/30">
-                Yahan se aap apne video ke captions edit kar sakte hain. Right panel se styling customize karein, aur preview me text drag kar ke reposition karein.
+                Edit your captions here. Customize their appearance using the right panel, or drag the text directly in the preview to reposition it.
               </div>
             )}
           </div>
@@ -1065,10 +927,10 @@ function CaptionEditorContent() {
         </div>
 
         {/* --- CENTER AREA: Video Preview & Video Controls --- */}
-        <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-4 relative overflow-hidden">
+        <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-2 relative overflow-hidden">
           <div
             ref={previewContainerRef}
-            className="relative w-full max-w-[850px] h-[calc(100vh-260px)] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center"
+            className="relative w-full max-w-[850px] h-[calc(100vh-170px)] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center"
           >
             {videoSrc ? (
               <video
@@ -1114,95 +976,99 @@ function CaptionEditorContent() {
             </div>
 
             {/* MAIN CAPTION GROUP OVERLAY */}
-            <div
-              ref={groupOverlayRef}
-              dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
-              className="absolute z-10 flex flex-col items-center justify-center cursor-move select-none p-2"
-              style={{
-                left: `${groupDisplayPosition.x}%`,
-                top: `${groupDisplayPosition.y}%`,
-                transform: "translate(-50%, -50%)",
-                maxWidth: videoFrame ? `${videoFrame.width}px` : undefined,
-                boxSizing: "border-box",
-                direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
-              }}
-              onMouseDown={(event) => {
-                if (positionMode === "group") handleDragStart(event);
-              }}
-            >
-              {currentDisplayState && (
-                <div
-                  key={currentDisplayState.chunkIndex}
-                  dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
-                  className="transition-all duration-150 drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 w-full text-center"
-                  style={{
-                    fontFamily: fontFamily,
-                    fontSize: `${previewFontSize}px`,
-                    fontWeight: fontWeight,
-                    letterSpacing: `${previewLetterSpacing}px`,
-                    lineHeight: lineHeight,
-                    textAlign: textAlign,
-                    textTransform: textCase as any,
-                    wordBreak: "break-word",
-                    overflowWrap: "anywhere",
-                    direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
-                    unicodeBidi: "isolate",
-                  }}
-                >
-                  {currentDisplayState.visibleWords.map((wItem) => {
-                    const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
-                    const isCustomMovedWord = Boolean(wItem.position);
-                    const isSelectedAndInWordMode = positionMode === "word" && wItem.id === selectedWordId;
+            {videoFrame && (
+              <div
+                ref={groupOverlayRef}
+                dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
+                className="absolute z-10 flex flex-col items-center justify-center cursor-move select-none p-2"
+                style={{
+                  left: `${videoFrame.left - (previewContainerRef.current?.getBoundingClientRect().left || 0) + (groupDisplayPosition.x / 100) * videoFrame.width}px`,
+                  top: `${videoFrame.top - (previewContainerRef.current?.getBoundingClientRect().top || 0) + (groupDisplayPosition.y / 100) * videoFrame.height}px`,
+                  transform: "translate(-50%, -50%)",
+                  maxWidth: `${videoFrame.width}px`,
+                  boxSizing: "border-box",
+                  direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
+                }}
+                onMouseDown={(event) => {
+                  if (positionMode === "group") handleDragStart(event);
+                }}
+              >
+                {currentDisplayState && (
+                  <div
+                    key={`${currentDisplayState.captionId}-${currentDisplayState.chunkIndex}-${activeTransition}`}
+                    dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
+                    className={`transition-all drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 w-full text-center ${
+                      TRANSITION_CONFIGS[activeTransition as TransitionType]?.cssClass || ""
+                    }`}
+                    style={{
+                      fontFamily: fontFamily,
+                      fontSize: `${previewFontSize}px`,
+                      fontWeight: fontWeight,
+                      letterSpacing: `${previewLetterSpacing}px`,
+                      lineHeight: lineHeight,
+                      textAlign: textAlign,
+                      textTransform: textCase as any,
+                      wordBreak: "break-word",
+                      overflowWrap: "anywhere",
+                      direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
+                      unicodeBidi: "isolate",
+                    }}
+                  >
+                    {currentDisplayState.visibleWords.map((wItem) => {
+                      const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
+                      const isCustomMovedWord = Boolean(wItem.position);
+                      const isSelectedAndInWordMode = positionMode === "word" && wItem.id === selectedWordId;
 
-                    const wFontFamily = wItem.style?.fontFamily || fontFamily;
-                    const wFontWeight = wItem.style?.fontWeight || fontWeight;
-                    const wTextSize = wItem.style?.textSize
-                      ? videoFrame
-                        ? wItem.style.textSize * (videoFrame.height / 1080)
-                        : wItem.style.textSize
-                      : previewFontSize;
-                    const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
+                      const wFontFamily = wItem.style?.fontFamily || fontFamily;
+                      const wFontWeight = wItem.style?.fontWeight || fontWeight;
+                      const wTextSize = wItem.style?.textSize
+                        ? videoFrame
+                          ? wItem.style.textSize * (videoFrame.height / 1080)
+                          : wItem.style.textSize
+                        : previewFontSize;
+                      const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
 
-                    if (isCustomMovedWord && !isSelectedAndInWordMode) {
+                      if (isCustomMovedWord && !isSelectedAndInWordMode) {
+                        return (
+                          <span key={wItem.id} className="invisible pointer-events-none" style={{ display: "inline-block" }}>
+                            {wItem.text}
+                          </span>
+                        );
+                      }
+
                       return (
-                        <span key={wItem.id} className="invisible pointer-events-none" style={{ display: "inline-block" }}>
+                        <span
+                          key={wItem.id}
+                          className={isSelectedAndInWordMode ? "invisible pointer-events-none" : undefined}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedWordId(wItem.id);
+                          }}
+                          onMouseDown={(event) => {
+                            if (positionMode === "word") handleDragStart(event, wItem.id);
+                          }}
+                          style={{
+                            fontFamily: wFontFamily,
+                            fontWeight: wFontWeight,
+                            fontSize: `${wTextSize}px`,
+                            color: wColor,
+                            transform: isWordActive ? "scale(1.08)" : "scale(1)",
+                            transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
+                            display: "inline-block",
+                            textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
+                          }}
+                        >
                           {wItem.text}
                         </span>
                       );
-                    }
-
-                    return (
-                      <span
-                        key={wItem.id}
-                        className={isSelectedAndInWordMode ? "invisible pointer-events-none" : undefined}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setSelectedWordId(wItem.id);
-                        }}
-                        onMouseDown={(event) => {
-                          if (positionMode === "word") handleDragStart(event, wItem.id);
-                        }}
-                        style={{
-                          fontFamily: wFontFamily,
-                          fontWeight: wFontWeight,
-                          fontSize: `${wTextSize}px`,
-                          color: wColor,
-                          transform: isWordActive ? "scale(1.08)" : "scale(1)",
-                          transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
-                          display: "inline-block",
-                          textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
-                        }}
-                      >
-                        {wItem.text}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* RENDER ALL INDIVIDUALLY MOVED WORDS IN WORD MODE */}
-            {currentDisplayState?.visibleWords.map((wItem) => {
+            {videoFrame && currentDisplayState?.visibleWords.map((wItem) => {
               if (!wItem.position) return null;
               const isSelectedAndActive = positionMode === "word" && wItem.id === selectedWordId;
               const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
@@ -1223,8 +1089,8 @@ function CaptionEditorContent() {
                   dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
                   className="absolute z-30 cursor-move select-none p-2"
                   style={{
-                    left: `${wItem.position.x}%`,
-                    top: `${wItem.position.y}%`,
+                    left: `${videoFrame.left - (previewContainerRef.current?.getBoundingClientRect().left || 0) + (wItem.position.x / 100) * videoFrame.width}px`,
+                    top: `${videoFrame.top - (previewContainerRef.current?.getBoundingClientRect().top || 0) + (wItem.position.y / 100) * videoFrame.height}px`,
                     transform: "translate(-50%, -50%)",
                     fontFamily: wFontFamily,
                     fontWeight: wFontWeight,
@@ -1249,25 +1115,25 @@ function CaptionEditorContent() {
             })}
           </div>
 
-          {/* VIDEO CONTROLLER */}
-          <div className="mt-3 flex items-center gap-3 bg-[#141415] border border-[#222] px-4 py-2 rounded-full z-20 shadow-xl max-w-[850px] w-full">
+          {/* COMPACT & THIN VIDEO CONTROLLER */}
+          <div className="mt-1 flex items-center gap-2 bg-[#141415]/90 backdrop-blur-sm border border-[#222] px-2.5 py-0.5 rounded-full z-20 shadow-md max-w-[850px] w-full h-7">
             <button
               onClick={togglePlay}
-              className="w-8 h-8 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-white transition-colors shrink-0"
+              className="w-5 h-5 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-white transition-colors shrink-0"
               title={isPlaying ? "Pause" : "Play"}
             >
               {isPlaying ? (
-                <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                <svg className="w-2 h-2 fill-current" viewBox="0 0 24 24">
                   <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
                 </svg>
               ) : (
-                <svg className="w-3.5 h-3.5 fill-current ml-0.5" viewBox="0 0 24 24">
+                <svg className="w-2 h-2 fill-current ml-0.5" viewBox="0 0 24 24">
                   <path d="M8 5v14l11-7z" />
                 </svg>
               )}
             </button>
 
-            <span className="text-[11px] font-mono text-gray-400 shrink-0">
+            <span className="text-[9px] font-mono text-gray-400 shrink-0 select-none">
               {formatTime(currentTime)} / {formatTime(duration)}
             </span>
 
@@ -1278,20 +1144,20 @@ function CaptionEditorContent() {
               step={0.1}
               value={currentTime}
               onChange={handleSeek}
-              className="flex-1 accent-green-500 h-1 bg-[#28282a] rounded-lg appearance-none cursor-pointer"
+              className="flex-1 accent-green-500 h-0.5 bg-[#252527] rounded-lg appearance-none cursor-pointer"
             />
 
             <button
               onClick={toggleMute}
-              className="w-8 h-8 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-gray-300 hover:text-white transition-colors shrink-0"
+              className="w-5 h-5 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-gray-300 hover:text-white transition-colors shrink-0"
               title={isMuted ? "Unmute" : "Mute"}
             >
               {isMuted ? (
-                <svg className="w-3.5 h-3.5 fill-current text-red-400" viewBox="0 0 24 24">
+                <svg className="w-2.5 h-2.5 fill-current text-red-400" viewBox="0 0 24 24">
                   <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
                 </svg>
               ) : (
-                <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                <svg className="w-2.5 h-2.5 fill-current" viewBox="0 0 24 24">
                   <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
                 </svg>
               )}
@@ -1383,7 +1249,7 @@ function CaptionEditorContent() {
                     <input
                       type="range"
                       min={10}
-                      max={80}
+                      max={300}
                       step={1}
                       value={
                         positionMode === "word" && selectedVisibleWord?.style?.textSize !== undefined
@@ -1519,36 +1385,12 @@ function CaptionEditorContent() {
               <TemplatesTab onApplyStyle={applyTemplateStyle} />
             )}
 
+            {/* TRANSITIONS TAB INTEGRATED COMPONENT */}
             {activeRightTab === "Transitions" && (
-              <>
-                <h4 className="text-[10px] font-bold text-gray-500 tracking-wider mb-3 uppercase">Enter Animation</h4>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: "None", icon: "—" },
-                    { id: "Cut", icon: "■" },
-                    { id: "Fade", icon: "↘" },
-                    { id: "Pop", icon: "◎" },
-                    { id: "Zoom", icon: "↗" },
-                    { id: "Focus", icon: "◑" },
-                    { id: "Scale", icon: "□" },
-                    { id: "Slide L/R", icon: "↔" },
-                    { id: "Slide U/D", icon: "↕" },
-                  ].map((anim) => (
-                    <button
-                      key={anim.id}
-                      onClick={() => setActiveTransition(anim.id)}
-                      className={`flex flex-col items-center justify-center py-4 rounded-xl border transition-all ${
-                        activeTransition === anim.id
-                          ? "bg-green-500/10 border-green-500 text-green-500"
-                          : "bg-[#1a1a1b] border-[#333] text-gray-400 hover:border-[#555]"
-                      }`}
-                    >
-                      <span className="text-lg mb-1">{anim.icon}</span>
-                      <span className="text-[10px]">{anim.id}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
+              <TransitionsTab
+                activeTransition={activeTransition}
+                setActiveTransition={setActiveTransition}
+              />
             )}
           </div>
         </div>
@@ -1585,7 +1427,7 @@ function CaptionEditorContent() {
                   <input
                     type="number"
                     step="0.1"
-                    value={captions.find((c) => c.id === selectedCaptionId)?.end.toFixed(1) || 0}
+                    value={captions.find((c) => c.id === selectedCaptionId)?.end || 0}
                     onChange={(e) =>
                       handleUpdateCaption(selectedCaptionId, {
                         end: Math.max(

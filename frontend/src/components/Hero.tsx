@@ -9,11 +9,6 @@ export default function Hero() {
 
       <div className="container mx-auto px-6 relative z-10 text-center flex flex-col items-center">
         
-        {/* Badge */}
-        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-neutral-800 bg-neutral-900/50 text-sm font-medium text-gray-300 mb-8">
-          <span className="w-2 h-2 rounded-full bg-green-500"></span>
-          Final Year Project
-        </div>
 
         {/* Heading */}
         <h1 className="text-5xl md:text-7xl font-extrabold tracking-tight text-white mb-6 max-w-4xl mx-auto leading-tight">

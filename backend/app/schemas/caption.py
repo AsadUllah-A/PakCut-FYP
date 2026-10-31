@@ -2,6 +2,11 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
+from typing import Literal
+
+CaptionTransition = Literal[
+    "None", "Cut", "Fade", "Pop", "Zoom", "Focus", "Scale", "Slide L/R", "Slide U/D"
+]
 
 from app.core.caption_options import (
     CaptionLanguage,
@@ -67,3 +72,55 @@ class CaptionJobResponse(BaseModel):
 
 class CaptionStatusResponse(CaptionJobResponse):
     pass
+
+
+# ==========================================
+# EXPORT SCHEMAS (Added Active Transition Support)
+# ==========================================
+
+class CaptionExportStyle(BaseModel):
+    font_family: str = "sans-serif"
+    font_weight: int = 700
+    text_size: float = 38.0
+    letter_spacing: float = 0.0
+    line_height: float = 1.1
+    text_align: str = "center"
+    text_case: str = "none"
+    primary_color: str = "#FFFFFF"
+    emphasis_color: str = "#22c55e"
+    words_per_page: int = Field(6, ge=1, le=50)
+    caption_position_x: float = 50.0
+    caption_position_y: float = 80.0
+    active_transition: CaptionTransition = "Fade"
+
+
+class ExportCaptionWord(BaseModel):
+    word: str = Field(..., min_length=1)
+    start: float = Field(..., ge=0)
+    end: float = Field(..., gt=0)
+    position_x: float | None = None
+    position_y: float | None = None
+    font_family: str | None = None
+    font_weight: int | None = None
+    text_size: float | None = None
+    color: str | None = None
+
+
+class ExportCaptionSegment(BaseModel):
+    start: float = Field(..., ge=0)
+    end: float = Field(..., gt=0)
+    text: str = Field(..., min_length=1)
+    position_x: float | None = None
+    position_y: float | None = None
+    words: list[ExportCaptionWord] = Field(default_factory=list)
+
+
+class VideoMeta(BaseModel):
+    width: int = Field(..., gt=0)
+    height: int = Field(..., gt=0)
+
+
+class CaptionExportRequest(BaseModel):
+    video_meta: VideoMeta
+    captions: list[ExportCaptionSegment]
+    style: CaptionExportStyle

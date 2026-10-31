@@ -14,7 +14,7 @@ export default function Footer() {
                <span>Pak<span className="text-green-500">Cut</span></span>
             </Link>
             <p className="text-gray-400 max-w-sm mb-6">
-              An Automated AI-Powered Video Editing Tool for Digital Content Creators. (Final Year Project)
+              An Automated AI-Powered Video Editing Tool for Digital Content Creators.
             </p>
           </div>
 
@@ -43,7 +43,7 @@ export default function Footer() {
 
         <div className="border-t border-neutral-900 pt-8 flex flex-col md:flex-row justify-between items-center gap-4 text-sm text-gray-600">
           <p>© {new Date().getFullYear()} PakCut. All rights reserved.</p>
-          <p>Final Year Project</p>
+          
         </div>
       </div>
     </footer>

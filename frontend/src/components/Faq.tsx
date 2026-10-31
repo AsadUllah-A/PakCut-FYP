@@ -14,10 +14,7 @@ const faqs = [
     question: "Am I in control of the AI edits?",
     answer: "Yes. PakCut operates on a philosophy of transparency. The AI suggests and applies edits, but you can review every single change in the 'Edit Log' and choose to 'Keep' or 'Undo' them before exporting the final video."
   },
-  {
-    question: "Can it replace professional software like Premiere Pro?",
-    answer: "No, PakCut is built as a Final Year Project aimed at speeding up the 'rough cut' phase of editing. It is not meant to replace full-fledged professional video editors, but rather to complement them by handling the tedious prep work."
-  }
+  
 ];
 
 export default function Faq() {

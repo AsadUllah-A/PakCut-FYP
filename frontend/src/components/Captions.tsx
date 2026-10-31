@@ -48,7 +48,7 @@ export default function Captions() {
             Captions the way you <span className="text-green-500">actually speak.</span>
           </h2>
           <p className="text-gray-400 text-lg">
-            PakCut understands Roman Urdu and Urdu-English code-mixed speech, generating highly accurate captions automatically without manual typing.
+           PakCut understands Urdu-English code-mixed speech and automatically generates Roman Urdu captions without manual typing.
           </p>
         </div>
 

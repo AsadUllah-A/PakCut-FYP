@@ -36,7 +36,9 @@ from app.services.video_export_service import (
 
 logger = logging.getLogger(__name__)
 
+# MAIN ROUTER DEFINITION REQUIRED BY main.py
 router = APIRouter(prefix="/api/videos", tags=["Videos"])
+
 _export_locks: dict[str, Lock] = {}
 _export_locks_guard = Lock()
 
@@ -74,7 +76,6 @@ async def get_caption_edits(
         .maybe_single()
         .execute()
     )
-    # Fix AttributeError when response or response.data is None
     data = (response.data if response else None) or {"positions": [], "version": 0}
     return CaptionEditResponse(
         video_id=video_id,
