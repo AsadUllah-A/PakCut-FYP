@@ -2,14 +2,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from app.services.caption_service import (
     CaptionProcessingError,
     CaptionWord,
-    FasterWhisperTranscriber,
+    DeepgramTranscriber,
     RawSegment,
-    Urdu2RomanTransliterator,
+    _deepgram_transcribe_file,
     extract_audio,
     transcribe_video,
     validate_segments,
@@ -22,109 +22,130 @@ class FakeTranscriber:
         self.segments = segments
 
     def transcribe(
-        self, audio_path, method, on_segment=None, *, speaking_language="urdu"
+        self,
+        audio_path,
+        method,
+        on_segment=None,
+        check_cancelled=None,
+        *,
+        speaking_language="urdu",
     ):
         self.audio_path = audio_path
         self.method = method
+        self.check_cancelled = check_cancelled
         self.speaking_language = speaking_language
         return self.segments
 
 
 class CaptionServiceTests(unittest.TestCase):
-    def test_faster_whisper_requests_and_returns_word_timestamps(self):
-        model = unittest.mock.Mock()
-        model.transcribe.return_value = (
-            [
-                SimpleNamespace(
-                    start=0.123,
-                    end=1.987,
-                    text=" Hello world ",
-                    words=[
-                        SimpleNamespace(word=" Hello ", start=0.123, end=0.6),
-                        SimpleNamespace(word=" world ", start=0.61, end=1.987),
-                    ],
+    def test_deepgram_sdk_v7_route_is_used(self):
+        transcribe_file = MagicMock(return_value="response")
+        client = SimpleNamespace(
+            listen=SimpleNamespace(
+                v1=SimpleNamespace(media=SimpleNamespace(transcribe_file=transcribe_file))
+            )
+        )
+
+        self.assertEqual(
+            _deepgram_transcribe_file(client, b"audio", "nova-3"),
+            "response",
+        )
+        transcribe_file.assert_called_once_with(
+            request=b"audio",
+            model="nova-3",
+            language="ur",
+            smart_format=True,
+            punctuate=True,
+            utterances=True,
+        )
+
+    def test_deepgram_sdk_v3_rest_route_is_supported(self):
+        transcribe_file = MagicMock(return_value="response")
+        client = SimpleNamespace(
+            listen=SimpleNamespace(
+                rest=SimpleNamespace(
+                    v=MagicMock(
+                        return_value=SimpleNamespace(transcribe_file=transcribe_file)
+                    )
                 )
-            ],
-            None,
+            )
         )
-        transcriber = FasterWhisperTranscriber(transliterator=unittest.mock.Mock())
-        with patch.object(transcriber, "_get_model", return_value=model):
-            result = list(transcriber.transcribe(Path("audio.wav"), "direct"))
-
-        model.transcribe.assert_called_once_with(
-            "audio.wav",
-            language=None,
-            vad_filter=True,
-            beam_size=5,
-            word_timestamps=True,
-        )
-        self.assertEqual(
-            result[0].words,
-            (
-                CaptionWord("Hello", 0.123, 0.6),
-                CaptionWord("world", 0.61, 1.987),
-            ),
-        )
-
-    def test_language_is_auto_by_default_for_code_mixed_audio(self):
-        model = unittest.mock.Mock()
-        model.transcribe.return_value = ([], None)
-        transcriber = FasterWhisperTranscriber(transliterator=unittest.mock.Mock())
-        with patch.object(transcriber, "_get_model", return_value=model):
-            list(transcriber.transcribe(Path("audio.wav"), "transliterate"))
-
-        model.transcribe.assert_called_once_with(
-            "audio.wav",
-            language=None,
-            vad_filter=True,
-            beam_size=5,
-            word_timestamps=True,
-        )
-
-    def test_transliterator_preserves_latin_terms(self):
-        result = Urdu2RomanTransliterator().transliterate("پروجیکٹ deadline")
-        self.assertIn("deadline", result)
-        self.assertTrue(result)
-
-    def test_transliterator_produces_readable_roman_urdu(self):
-        transliterator = Urdu2RomanTransliterator()
 
         self.assertEqual(
-            transliterator.transliterate("میرا نام احمد ہے"),
-            "mera naam Ahmad hai",
+            _deepgram_transcribe_file(client, b"audio", "nova-3"),
+            "response",
         )
-        self.assertEqual(
-            transliterator.transliterate("آپ کیسے ہیں؟"),
-            "aap kaise hain؟",
-        )
-        self.assertEqual(
-            transliterator.transliterate("میں پاکستان سے ہوں"),
-            "main Pakistan se hoon",
+        transcribe_file.assert_called_once_with(
+            source={"buffer": b"audio"},
+            options={
+                "model": "nova-3",
+                "language": "ur",
+                "smart_format": True,
+                "punctuate": True,
+                "utterances": True,
+            },
         )
 
-    def test_transliterate_preserves_segment_text_when_word_timestamps_are_incomplete(self):
-        model = unittest.mock.Mock()
-        model.transcribe.return_value = (
-            [
-                SimpleNamespace(
-                    start=0,
-                    end=2,
-                    text="میرا نام احمد ہے؟",
-                    words=[
-                        SimpleNamespace(word="میرا", start=0, end=0.8),
-                        SimpleNamespace(word="نام", start=0.8, end=1.2),
-                    ],
-                )
-            ],
-            None,
-        )
-        transcriber = FasterWhisperTranscriber()
-        with patch.object(transcriber, "_get_model", return_value=model):
-            result = list(transcriber.transcribe(Path("audio.wav"), "transliterate"))
+    @patch("app.services.caption_service.get_settings")
+    def test_deepgram_transcriber_requires_api_key(self, mock_get_settings):
+        mock_settings = MagicMock()
+        mock_settings.deepgram_api_key = ""
+        mock_get_settings.return_value = mock_settings
 
-        self.assertEqual(result[0].text, "mera naam Ahmad hai؟")
-        self.assertEqual([word.word for word in result[0].words], ["mera", "naam"])
-        self.assertEqual(result[0].source_text, "میرا نام احمد ہے؟")
+        with self.assertRaisesRegex(CaptionProcessingError, "Deepgram API key is missing"):
+            DeepgramTranscriber(api_key="")
+
+    @patch("deepgram.DeepgramClient")
+    def test_deepgram_transcriber_parses_words_and_timestamps(self, mock_client_cls):
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+
+        mock_response = SimpleNamespace(
+            results=SimpleNamespace(
+                channels=[
+                    SimpleNamespace(
+                        alternatives=[
+                            SimpleNamespace(
+                                transcript="سلام دنیا",
+                                words=[
+                                    SimpleNamespace(word="سلام", start=0.1, end=0.6),
+                                    SimpleNamespace(word="دنیا", start=0.65, end=1.2),
+                                ],
+                            )
+                        ]
+                    )
+                ],
+                utterances=[
+                    SimpleNamespace(
+                        transcript="سلام دنیا",
+                        start=0.1,
+                        end=1.2,
+                    )
+                ],
+            )
+        )
+        mock_client.listen.v1.media.transcribe_file.return_value = mock_response
+
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_audio:
+            temp_path = Path(temp_audio.name)
+            temp_audio.write(b"fake-audio-header-and-bytes")
+
+        try:
+            transcriber = DeepgramTranscriber(api_key="test-key", model="nova-2")
+            result = list(transcriber.transcribe(temp_path, method="direct"))
+
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0].text, "سلام دنیا")
+            self.assertEqual(
+                result[0].words,
+                (
+                    CaptionWord("سلام", 0.1, 0.6),
+                    CaptionWord("دنیا", 0.65, 1.2),
+                ),
+            )
+        finally:
+            if temp_path.exists():
+                temp_path.unlink()
 
     def test_validate_segments_discards_invalid_timestamps_and_clips_duration(self):
         result = validate_segments(

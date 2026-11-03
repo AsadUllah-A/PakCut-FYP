@@ -1,11 +1,13 @@
 import asyncio
 import logging
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import Response
 
 from app.api.dependencies import get_current_user
 from app.core.config import get_settings
@@ -16,17 +18,23 @@ from app.schemas.video import (
     CaptionEditResponse,
     CaptionExportRequest,
     CaptionExportResponse,
+    FontAssetListResponse,
+    FontAssetResponse,
     VideoUploadCompleteRequest,
     VideoUploadInitRequest,
     VideoUploadInitResponse,
 )
 from app.services.r2_service import (
     delete_object_from_r2,
+    delete_font_from_r2,
+    download_font_to_file,
     download_object_to_file,
     generate_presigned_download_url,
     generate_presigned_upload_url,
+    upload_bytes_to_r2,
     upload_file_to_r2,
 )
+from app.services.font_service import FontValidationError, validate_font
 from app.services.video_export_service import (
     VideoExportError,
     build_ass,
@@ -62,6 +70,161 @@ def _owned_video_record(video_id: str, user_id: str) -> dict:
     return response.data
 
 
+def _font_asset_response(data: dict) -> FontAssetResponse:
+    return FontAssetResponse(
+        id=data["id"],
+        display_name=data["display_name"],
+        family_name=data["family_name"],
+        mime_type=data["mime_type"],
+        file_size=data["file_size"],
+        created_at=str(data["created_at"]),
+    )
+
+
+def _owned_font_record(font_id: str, user_id: str, include_deleted: bool = False) -> dict:
+    query = (
+        supabase.table("font_assets")
+        .select("id, user_id, display_name, family_name, storage_key, mime_type, file_size, created_at, deleted_at")
+        .eq("id", font_id)
+        .eq("user_id", user_id)
+    )
+    if not include_deleted:
+        query = query.is_("deleted_at", "null")
+    response = query.maybe_single().execute()
+    if not response or not response.data:
+        raise HTTPException(status_code=404, detail="Font not found or unauthorized.")
+    return response.data
+
+
+@router.post("/fonts", response_model=FontAssetResponse, status_code=status.HTTP_201_CREATED)
+async def upload_caption_font(
+    
+    file: UploadFile = File(...),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> FontAssetResponse:
+    user_id = str(current_user.id)
+    try:
+        content = await file.read()
+        logger.info(
+    "Font upload diagnostics: filename=%r, content_type=%r, size=%d, signature=%s",
+    file.filename,
+    file.content_type,
+    len(content),
+    content[:4].hex(),
+)
+        validated = validate_font(
+            file.filename or "",
+            content,
+            file.content_type,
+        )
+    except FontValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    storage_key = f"users/{user_id}/caption-fonts/{validated.asset_id}/font{validated.extension}"
+    try:
+        upload_bytes_to_r2(content, storage_key, validated.mime_type)
+        response = (
+            supabase.table("font_assets")
+            .insert(
+                {
+                    "id": str(validated.asset_id),
+                    "user_id": user_id,
+                    "display_name": validated.display_name,
+                    "family_name": validated.family_name,
+                    "storage_key": storage_key,
+                    "mime_type": validated.mime_type,
+                    "file_size": validated.file_size,
+                }
+            )
+            .execute()
+        )
+        if not response or not response.data:
+            raise RuntimeError("Font metadata could not be saved.")
+    except Exception as exc:
+        delete_font_from_r2(storage_key)
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=500, detail="Font upload could not be completed.") from exc
+
+    return _font_asset_response(response.data[0])
+
+
+@router.get("/fonts", response_model=FontAssetListResponse)
+async def list_caption_fonts(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> FontAssetListResponse:
+    response = (
+        supabase.table("font_assets")
+        .select("id, display_name, family_name, mime_type, file_size, created_at")
+        .eq("user_id", str(current_user.id))
+        .is_("deleted_at", "null")
+        .order("created_at", desc=True)
+        .execute()
+    )
+    return FontAssetListResponse(fonts=[_font_asset_response(item) for item in (response.data or [])])
+
+
+@router.get("/fonts/{font_id}", response_model=FontAssetResponse)
+async def get_caption_font(
+    font_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> FontAssetResponse:
+    return _font_asset_response(_owned_font_record(font_id, str(current_user.id)))
+
+
+@router.get("/fonts/{font_id}/file")
+async def download_caption_font(
+    font_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> Response:
+    record = _owned_font_record(font_id, str(current_user.id))
+    try:
+        with TemporaryDirectory(prefix="pakcut-font-preview-") as temp_dir:
+            destination = Path(temp_dir) / Path(record["storage_key"]).name
+            download_object_to_file(record["storage_key"], destination)
+            content = destination.read_bytes()
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Font file is unavailable.") from exc
+    return Response(content=content, media_type=record["mime_type"])
+
+
+@router.delete("/fonts/{font_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_caption_font(
+    font_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> None:
+    user_id = str(current_user.id)
+    record = _owned_font_record(font_id, user_id)
+    references = (
+        supabase.table("caption_edits")
+        .select("video_id")
+        .eq("user_id", user_id)
+        .eq("custom_font_id", font_id)
+        .limit(1)
+        .execute()
+    )
+    if references and references.data:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Select another font before removing this font.",
+        )
+    try:
+        update = (
+            supabase.table("font_assets")
+            .update({"deleted_at": datetime.now(timezone.utc).isoformat()})
+            .eq("id", font_id)
+            .eq("user_id", user_id)
+            .is_("deleted_at", "null")
+            .execute()
+        )
+        if not update or not update.data:
+            raise RuntimeError("Font metadata could not be retired.")
+        if not delete_font_from_r2(record["storage_key"]):
+            raise RuntimeError("Font file could not be removed.")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Font could not be removed safely.") from exc
+
+
 @router.get("/{video_id}/caption-edits", response_model=CaptionEditResponse)
 async def get_caption_edits(
     video_id: str,
@@ -70,16 +233,23 @@ async def get_caption_edits(
     _owned_video_record(video_id, str(current_user.id))
     response = (
         supabase.table("caption_edits")
-        .select("positions, version")
+        .select("positions, custom_font_id, style, version")
         .eq("video_id", video_id)
         .eq("user_id", str(current_user.id))
         .maybe_single()
         .execute()
     )
-    data = (response.data if response else None) or {"positions": [], "version": 0}
+    data = (response.data if response else None) or {
+        "positions": [],
+        "custom_font_id": None,
+        "style": {},
+        "version": 0,
+    }
     return CaptionEditResponse(
         video_id=video_id,
         positions=data.get("positions") or [],
+        custom_font_id=data.get("custom_font_id"),
+        style=data.get("style") or {},
         version=data.get("version", 0),
     )
 
@@ -100,6 +270,8 @@ async def save_caption_edits(
                 "p_video_id": video_id,
                 "p_user_id": user_id,
                 "p_positions": [position.model_dump() for position in payload.positions],
+                "p_custom_font_id": str(payload.custom_font_id) if payload.custom_font_id else None,
+                "p_style": payload.style,
                 "p_expected_version": current_version,
             },
         ).execute()
@@ -118,6 +290,8 @@ async def save_caption_edits(
     return CaptionEditResponse(
         video_id=video_id,
         positions=payload.positions,
+        custom_font_id=result.get("custom_font_id"),
+        style=result.get("style") or {},
         version=result["version"],
     )
 
@@ -262,6 +436,11 @@ async def export_captioned_video(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Video upload is not complete.")
     if not payload.captions:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one caption is required for export.")
+    font_record = (
+        _owned_font_record(str(payload.style.custom_font_id), user_id)
+        if payload.style.custom_font_id
+        else None
+    )
 
     lock = _export_lock(video_id)
     if not lock.acquire(blocking=False):
@@ -276,13 +455,36 @@ async def export_captioned_video(
                 source = (directory / "source").with_suffix(suffix)
                 ass_file = directory / "captions.ass"
                 output = directory / "captioned.mp4"
+                export_style = payload.style
+                fonts_dir = None
                 download_object_to_file(response.data["storage_path"], source)
+                if font_record:
+                    fonts_dir = directory / "fonts"
+                    fonts_dir.mkdir()
+                    font_path = fonts_dir / Path(font_record["storage_key"]).name
+                    download_font_to_file(font_record["storage_key"], font_path)
+                    validated = validate_font(
+                        font_record["display_name"],
+                        font_path.read_bytes(),
+                        font_record["mime_type"],
+                    )
+                    if validated.family_name != font_record["family_name"]:
+                        raise VideoExportError("Stored font metadata does not match the font file.")
+                    export_style = payload.style.model_copy(
+                        update={"font_family": validated.family_name}
+                    )
                 video_width, video_height = probe_video_dimensions(source, get_settings().ffprobe_binary)
                 ass_file.write_text(
-                    build_ass(payload.captions, payload.style, video_width, video_height),
+                    build_ass(payload.captions, export_style, video_width, video_height),
                     encoding="utf-8",
                 )
-                render_captioned_video(source, ass_file, output, get_settings().ffmpeg_binary)
+                render_captioned_video(
+                    source,
+                    ass_file,
+                    output,
+                    get_settings().ffmpeg_binary,
+                    fonts_dir=fonts_dir,
+                )
                 upload_file_to_r2(output, export_key)
 
         await asyncio.to_thread(process_export)

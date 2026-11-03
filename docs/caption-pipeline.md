@@ -20,20 +20,28 @@ sequenceDiagram
   API->>DB: insert queued job
   Worker->>DB: claim leased job
   Worker->>R2: download source
-  Worker->>Worker: FFmpeg audio + faster-whisper
+  Worker->>Deepgram: FFmpeg audio + word-level transcription
+  Deepgram-->>Worker: Urdu transcript and word timestamps
+  Worker->>Groq: Contextual Roman Urdu conversion (when requested)
   Worker->>DB: progress and segments
   UI->>API: poll GET captions
 ```
 
 Statuses are `queued`, `processing`, `completed`, `failed`, and `cancelled`. Active duplicate jobs are suppressed per video. Cancellation atomically transitions queued or processing jobs to `cancelled`; the worker observes that state at its existing processing checkpoints and does not complete or retry the job. The worker claims jobs with a lease, sends heartbeats, retries failures until `max_attempts`, and marks exhausted jobs failed.
 
-## Model and inference
+## Providers and transcription
 
-`FineTunedRomanWhisperTranscriber` in `backend/app/services/caption_service.py` loads `faster_whisper.WhisperModel` lazily and reuses a process-level model for the `(model_path, device, compute_type)` key. Defaults are model name `medium`, device `cpu`, and compute type `int8`; the checked-in repository also contains model directories. The exact provenance/revision of those weights is not established.
+The worker probes duration, extracts mono 16 kHz WAV audio with FFmpeg, sends it
+to Deepgram with Urdu recognition, word timestamps, punctuation, smart formatting,
+and utterance grouping, then validates segment timing before persistence.
+`urdu_english_mix` is retained as an application option, but Deepgram does not
+provide a provider-specific mixed Urdu/English language code in this integration;
+English tokens are preserved when Deepgram recognizes them.
 
-The transcriber enables word timestamps and uses a Roman Urdu/English-oriented prompt. `method=transliterate` applies the repository's Urdu transliteration behavior; `direct` skips that method. This is implementation behavior, not a measured accuracy claim.
-
-The worker first probes duration, extracts audio with FFmpeg, transcribes, validates segment timing, updates progress, and persists segment text plus word timestamps. Model loading, cold-start time, RAM, CPU throughput, and quality have not been benchmarked.
+For `method=transliterate`, each utterance is sent to Groq with the complete
+utterance as context. Groq must return exactly one Latin-script Roman Urdu word
+for every input word. Malformed, missing, split, or Urdu-script output fails
+conversion rather than silently replacing the transcript with character mapping.
 
 ## Editing and export
 

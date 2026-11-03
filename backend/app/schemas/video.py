@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
+from uuid import UUID
 from pydantic import BaseModel, Field
 
 
@@ -26,6 +27,7 @@ class ExportCaptionSegment(BaseModel):
 
 
 class CaptionExportStyle(BaseModel):
+    custom_font_id: UUID | None = None
     font_family: str = "sans-serif"
     font_weight: int = 700
     text_size: float = 38.0
@@ -35,10 +37,48 @@ class CaptionExportStyle(BaseModel):
     text_case: Literal["none", "uppercase", "lowercase"] = "none"
     primary_color: str = "#FFFFFF"
     emphasis_color: str = "#22c55e"
+    words_per_line: int = Field(
+        3,
+        ge=1,
+        description="Positive word count used for line wrapping.",
+    )
     words_per_page: int = 6
+    word_layout: Literal[
+        "uniform",
+        "center-pop",
+        "first-pop",
+        "last-pop",
+        "alternate-color",
+        "staggered",
+    ] = "uniform"
+    background_color: str = "#000000"
+    background_opacity: float = Field(
+        0,
+        ge=0,
+        le=100,
+        description="Frontend opacity percentage from 0 to 100.",
+    )
+    outline_color: str = "#000000"
+    outline_width: float = 2
+    shadow_color: str = "#000000"
+    shadow_blur: float = 5
+    border_radius: float = 6
+    text_shadow: bool = False
     caption_position_x: float = 50.0
     caption_position_y: float = 80.0
-
+    active_transition: Literal[
+        "None",
+        "Cut",
+        "Fade",
+        "Pop",
+        "Zoom",
+        "Focus",
+        "Scale",
+        "Slide L/R",
+        "Slide U/D",
+        "Bounce",
+        "Word Pop",
+    ] = "Fade"
 
 class CaptionExportRequest(BaseModel):
     captions: list[ExportCaptionSegment]
@@ -51,6 +91,19 @@ class CaptionExportResponse(BaseModel):
     file_name: str
 
 
+class FontAssetResponse(BaseModel):
+    id: UUID
+    display_name: str
+    family_name: str
+    mime_type: str
+    file_size: int
+    created_at: str
+
+
+class FontAssetListResponse(BaseModel):
+    fonts: list[FontAssetResponse]
+
+
 class PositionItem(BaseModel):
     id: str
     scope: Literal["group", "word"]
@@ -60,12 +113,16 @@ class PositionItem(BaseModel):
 
 class CaptionEditRequest(BaseModel):
     positions: list[PositionItem]
+    custom_font_id: UUID | None = None
+    style: dict[str, Any] = Field(default_factory=dict)
     version: int = 0
 
 
 class CaptionEditResponse(BaseModel):
     video_id: str
     positions: list[PositionItem]
+    custom_font_id: UUID | None = None
+    style: dict[str, Any] = Field(default_factory=dict)
     version: int
 
 

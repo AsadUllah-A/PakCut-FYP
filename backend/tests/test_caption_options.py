@@ -91,6 +91,55 @@ class CaptionOptionTests(unittest.TestCase):
             transliterate_caption_words(
                 "یہ گلت ہے", (CaptionWord("گلت", 1, 2),)
             )
+        self.assertEqual(
+            groq_client.return_value.chat.completions.create.call_count,
+            2,
+        )
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("groq.Groq")
+    def test_alignment_failure_is_retried(self, groq_client):
+        valid_response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "words": [
+                                    {
+                                        "corrected_urdu": "گلت",
+                                        "roman_urdu": "ghalat",
+                                    }
+                                ]
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+                )
+            ]
+        )
+        groq_client.return_value.chat.completions.create.side_effect = [
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content='{"words":[]}')
+                    )
+                ]
+            ),
+            valid_response,
+        ]
+
+        text, converted = transliterate_caption_words(
+            "یہ گلت ہے",
+            (CaptionWord("گلت", 1, 2),),
+        )
+
+        self.assertEqual(text, "ghalat")
+        self.assertEqual(converted[0].start, 1)
+        self.assertEqual(
+            groq_client.return_value.chat.completions.create.call_count,
+            2,
+        )
 
     @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
     @patch("groq.Groq")
@@ -122,6 +171,128 @@ class CaptionOptionTests(unittest.TestCase):
         self.assertEqual(text, "mera naam")
         self.assertEqual([word.word for word in converted], ["mera", "naam"])
         self.assertEqual([(word.start, word.end) for word in converted], [(0, 1), (1, 2)])
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("groq.Groq")
+    def test_roman_words_preserve_english_code_switching(self, groq_client):
+        groq_client.return_value.chat.completions.create.return_value = (
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=json.dumps(
+                                {
+                                    "words": [
+                                        {"corrected_urdu": "Yaar", "roman_urdu": "Yaar"},
+                                        {"corrected_urdu": "project", "roman_urdu": "project"},
+                                        {"corrected_urdu": "complete", "roman_urdu": "complete"},
+                                        {"corrected_urdu": "karna", "roman_urdu": "karna"},
+                                    ]
+                                }
+                            )
+                        )
+                    )
+                ]
+            )
+        )
+        words = tuple(
+            CaptionWord(word, index, index + 1)
+            for index, word in enumerate(("Yaar", "project", "complete", "کرنا"))
+        )
+        text, converted = transliterate_caption_words(
+            "Yaar project complete کرنا",
+            words,
+        )
+        self.assertEqual(text, "Yaar project complete karna")
+        self.assertEqual(
+            [(word.start, word.end) for word in converted],
+            [(0, 1), (1, 2), (2, 3), (3, 4)],
+        )
+
+    @patch.dict("os.environ", {}, clear=True)
+    def test_missing_groq_key_fails_without_character_transliteration(self):
+        with self.assertRaisesRegex(RuntimeError, "GROQ_API_KEY"):
+            transliterate_caption_words(
+                "سلام",
+                (CaptionWord("سلام", 0, 1),),
+            )
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("groq.Groq")
+    def test_urdu_script_in_roman_output_is_rejected(self, groq_client):
+        groq_client.return_value.chat.completions.create.return_value = (
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=json.dumps(
+                                {
+                                    "words": [
+                                        {"corrected_urdu": "سلام", "roman_urdu": "سلام"}
+                                    ]
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                    )
+                ]
+            )
+        )
+        with self.assertRaisesRegex(RuntimeError, "Urdu script"):
+            transliterate_caption_words(
+                "سلام",
+                (CaptionWord("سلام", 0, 1),),
+            )
+
+    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
+    @patch("groq.Groq")
+    def test_long_transcript_is_batched_without_losing_alignment(self, groq_client):
+        def response_for_request(*_args, **kwargs):
+            request = json.loads(kwargs["messages"][1]["content"])
+            self.assertEqual(kwargs["max_completion_tokens"], 4096)
+            self.assertEqual(request["words"], request["segment"].split())
+            self.assertGreaterEqual(len(request["context"].split()), len(request["words"]))
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=json.dumps(
+                                {
+                                    "words": [
+                                        {
+                                            "corrected_urdu": word,
+                                            "roman_urdu": word,
+                                        }
+                                        for word in request["words"]
+                                    ]
+                                }
+                            )
+                        )
+                    )
+                ]
+            )
+
+        groq_client.return_value.chat.completions.create.side_effect = (
+            response_for_request
+        )
+        words = tuple(
+            CaptionWord(f"word{index}", index, index + 1)
+            for index in range(81)
+        )
+        text, converted = transliterate_caption_words(
+            " ".join(word.word for word in words),
+            words,
+        )
+        self.assertEqual(len(converted), 81)
+        self.assertEqual(text.split(), [word.word for word in words])
+        self.assertEqual(
+            [word.start for word in converted],
+            [word.start for word in words],
+        )
+        self.assertEqual(
+            groq_client.return_value.chat.completions.create.call_count,
+            2,
+        )
 
 
 if __name__ == "__main__":

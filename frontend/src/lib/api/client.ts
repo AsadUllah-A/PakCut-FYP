@@ -83,3 +83,56 @@ export async function apiFetch<T>(
 
   return response.json() as Promise<T>;
 }
+
+export async function apiFetchBlob(
+  path: string,
+  options: RequestInit = {},
+): Promise<Blob> {
+  const supabase = createClient();
+
+  const {
+    data: { session },
+    error: sessionError,
+  } = await supabase.auth.getSession();
+
+  if (sessionError) {
+    throw new ApiError(401, "Unable to retrieve authentication session");
+  }
+
+  if (!session?.access_token) {
+    throw new ApiError(401, "User is not authenticated");
+  }
+
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${session.access_token}`);
+
+  const baseUrl = getApiBaseUrl();
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${cleanPath}`, {
+      ...options,
+      headers,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to connect to backend API";
+    throw new ApiError(0, message);
+  }
+
+  if (!response.ok) {
+    let message = `API request failed with status ${response.status}`;
+    try {
+      const errorBody = await response.json();
+      if (typeof errorBody?.detail === "string") {
+        message = errorBody.detail;
+      }
+    } catch {
+      // Preserve the default message for non-JSON error responses.
+    }
+    throw new ApiError(response.status, message);
+  }
+
+  return response.blob();
+}

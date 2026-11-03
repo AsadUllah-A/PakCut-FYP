@@ -1,4 +1,5 @@
 import os
+from io import BytesIO
 from pathlib import Path
 import boto3
 from botocore.config import Config
@@ -86,3 +87,27 @@ def upload_file_to_r2(source: Path, object_key: str, content_type: str = "video/
         object_key,
         ExtraArgs={"ContentType": content_type},
     )
+
+
+def upload_bytes_to_r2(
+    content: bytes,
+    object_key: str,
+    content_type: str,
+) -> None:
+    """Upload validated binary content to a server-generated object key."""
+    s3_client.upload_fileobj(
+        BytesIO(content),
+        R2_BUCKET_NAME,
+        object_key,
+        ExtraArgs={"ContentType": content_type},
+    )
+
+
+def download_font_to_file(object_key: str, destination: Path) -> None:
+    """Download an owned font object to a caller-managed temporary file."""
+    download_object_to_file(object_key, destination)
+
+
+def delete_font_from_r2(object_key: str) -> bool:
+    """Delete a font object after its database reference is safely retired."""
+    return delete_object_from_r2(object_key)

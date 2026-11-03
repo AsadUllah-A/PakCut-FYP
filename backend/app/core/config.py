@@ -7,13 +7,21 @@ class Settings(BaseSettings):
     supabase_url: str
     supabase_service_role_key: str
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
-    caption_model_name: str = "medium"
+    
+    # Deepgram Configuration
+    deepgram_api_key: str = ""
+    deepgram_model: str = "nova-3-general"
+    deepgram_timeout_seconds: float = 120.0
+
+    # Legacy Caption Settings (Maintained for DB constraint and schema compatibility)
+    caption_model_name: str = "nova-3-general"
     caption_device: str = "cpu"
     caption_compute_type: str = "int8"
     caption_language: str = "auto"
     caption_method: str = "transliterate"
     caption_max_duration_seconds: float = 7200.0
     caption_max_file_size_bytes: int = 524288000
+    custom_font_max_file_size_bytes: int = 10485760
     caption_max_concurrent_jobs: int = 1
     caption_job_timeout_seconds: int = 1800
     caption_max_attempts: int = 3

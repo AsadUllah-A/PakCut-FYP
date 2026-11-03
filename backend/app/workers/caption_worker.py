@@ -14,7 +14,7 @@ from app.services.caption_repository import CaptionJobRepository
 from app.services.caption_service import (
     CaptionCancelledError,
     CaptionProcessingError,
-    FineTunedRomanWhisperTranscriber,
+    DeepgramTranscriber,
     probe_duration,
     transcribe_video,
 )
@@ -113,10 +113,9 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
                         settings.caption_worker_lease_seconds,
                     )
 
-            transcriber = FineTunedRomanWhisperTranscriber(
-                model_path=job.get("model_name") or settings.caption_model_name,
-                device=job.get("device") or getattr(settings, "caption_device", "cuda"),
-                compute_type=job.get("compute_type") or getattr(settings, "caption_compute_type", "float16"),
+            transcriber = DeepgramTranscriber(
+                api_key=settings.deepgram_api_key,
+                model=settings.deepgram_model,
             )
 
             speaking_language = job.get(

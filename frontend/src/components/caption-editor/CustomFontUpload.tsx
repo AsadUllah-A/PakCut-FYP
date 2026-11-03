@@ -1,0 +1,283 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
+import { apiFetch, apiFetchBlob, ApiError } from "@/lib/api/client";
+
+export type FontAsset = {
+  id: string;
+  display_name: string;
+  family_name: string;
+  mime_type: string;
+  file_size: number;
+  created_at: string;
+};
+
+type FontAssetListResponse = {
+  fonts: FontAsset[];
+};
+
+type CustomFontUploadProps = {
+  selectedFontId: string | null;
+  onSelect: (font: FontAsset | null) => void;
+};
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const ACCEPTED_EXTENSIONS = [".ttf", ".otf"];
+const ENGLISH_PREVIEW = "Hello, this is my custom font.";
+const URDU_PREVIEW = "یہ میرا منتخب کردہ فونٹ ہے۔";
+
+const formatFileSize = (size: number) => {
+  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof ApiError || error instanceof Error ? error.message : fallback;
+}
+
+export default function CustomFontUpload({
+  selectedFontId,
+  onSelect,
+}: CustomFontUploadProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const objectUrlsRef = useRef<Set<string>>(new Set());
+  const loadedFontsRef = useRef<Map<string, FontFace>>(new Map());
+  const [fonts, setFonts] = useState<FontAsset[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isRemoving, setIsRemoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  const unloadFont = useCallback((fontId: string) => {
+    const loadedFont = loadedFontsRef.current.get(fontId);
+    if (!loadedFont) return;
+    document.fonts.delete(loadedFont);
+    loadedFontsRef.current.delete(fontId);
+  }, []);
+
+  const loadFont = useCallback(
+    async (font: FontAsset) => {
+      if (loadedFontsRef.current.has(font.id)) return;
+
+      const blob = await apiFetchBlob(`/api/videos/fonts/${font.id}/file`);
+      const objectUrl = URL.createObjectURL(blob);
+      objectUrlsRef.current.add(objectUrl);
+      try {
+        const fontFace = new FontFace(font.family_name, `url(${objectUrl})`);
+        await fontFace.load();
+        document.fonts.add(fontFace);
+        loadedFontsRef.current.set(font.id, fontFace);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+        objectUrlsRef.current.delete(objectUrl);
+      }
+    },
+    [],
+  );
+
+  const loadFonts = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const response = await apiFetch<FontAssetListResponse>("/api/videos/fonts");
+      setFonts(response.fonts);
+      const selected = response.fonts.find((font) => font.id === selectedFontId);
+      if (selected) {
+        await loadFont(selected);
+      } else if (selectedFontId) {
+        onSelect(null);
+      }
+    } catch (loadError) {
+      setError(getErrorMessage(loadError, "Uploaded fonts could not be loaded."));
+    } finally {
+      setIsLoading(false);
+    }
+  }, [loadFont, onSelect, selectedFontId]);
+
+  useEffect(() => {
+    void loadFonts();
+  }, [loadFonts]);
+
+  useEffect(() => {
+    return () => {
+      loadedFontsRef.current.forEach((fontFace) => document.fonts.delete(fontFace));
+      loadedFontsRef.current.clear();
+      objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      objectUrlsRef.current.clear();
+    };
+  }, []);
+
+  const selectFont = async (font: FontAsset | null) => {
+    setError(null);
+    setStatus(null);
+    if (!font) {
+      if (selectedFontId) unloadFont(selectedFontId);
+      onSelect(null);
+      return;
+    }
+    try {
+      await loadFont(font);
+      onSelect(font);
+      setStatus(`${font.display_name} selected.`);
+    } catch (loadError) {
+      setError(getErrorMessage(loadError, "The selected font could not be previewed."));
+    }
+  };
+
+  const handleUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+    if (!ACCEPTED_EXTENSIONS.includes(extension)) {
+      setError("Only .ttf and .otf files are supported.");
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_FILE_SIZE) {
+      setError("Font files must be larger than 0 bytes and no larger than 10 MB.");
+      return;
+    }
+
+    setIsUploading(true);
+    setError(null);
+    setStatus("Uploading font...");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const uploaded = await apiFetch<FontAsset>("/api/videos/fonts", {
+        method: "POST",
+        body,
+      });
+      setFonts((existing) => [uploaded, ...existing.filter((font) => font.id !== uploaded.id)]);
+      await selectFont(uploaded);
+      setStatus(`${uploaded.display_name} uploaded and selected.`);
+    } catch (uploadError) {
+      setError(getErrorMessage(uploadError, "Font upload failed."));
+      setStatus(null);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    const selected = fonts.find((font) => font.id === selectedFontId);
+    if (!selected) return;
+
+    setIsRemoving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await apiFetch<void>(`/api/videos/fonts/${selected.id}`, { method: "DELETE" });
+      unloadFont(selected.id);
+      setFonts((existing) => existing.filter((font) => font.id !== selected.id));
+      onSelect(null);
+      setStatus(`${selected.display_name} removed.`);
+    } catch (removeError) {
+      setError(getErrorMessage(removeError, "Font could not be removed."));
+    } finally {
+      setIsRemoving(false);
+    }
+  };
+
+  const selectedFont = fonts.find((font) => font.id === selectedFontId) ?? null;
+
+  return (
+    <section className="space-y-3">
+      <div>
+        <label className="text-xs text-gray-400 block mb-1">Custom Font</label>
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isUploading}
+          className="w-full rounded border border-[#333] bg-[#1a1a1b] px-3 py-2 text-left text-xs text-white transition-colors hover:bg-[#242426] disabled:cursor-wait disabled:opacity-60"
+        >
+          {isUploading ? "Uploading..." : "Upload Your Font ↑"}
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".ttf,.otf,font/ttf,font/otf"
+          onChange={handleUpload}
+          className="hidden"
+        />
+        <p className="mt-1 text-[10px] text-gray-500">Supported formats: TTF, OTF · Maximum size: 10 MB</p>
+      </div>
+
+      {isLoading ? (
+        <p className="text-xs text-gray-500">Loading your font library...</p>
+      ) : fonts.length === 0 ? (
+        <p className="text-xs text-gray-500">No custom font uploaded.</p>
+      ) : (
+        <div className="space-y-2">
+          <label className="text-xs text-gray-400 block">Your Fonts</label>
+          <select
+            value={selectedFontId ?? ""}
+            onChange={(event) => {
+              const next = fonts.find((font) => font.id === event.target.value) ?? null;
+              void selectFont(next);
+            }}
+            className="w-full rounded border border-[#333] bg-[#1a1a1b] px-3 py-2 text-xs text-white focus:outline-none"
+          >
+            <option value="">Sans Serif (default)</option>
+            {fonts.map((font) => (
+              <option key={font.id} value={font.id}>
+                {font.display_name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {selectedFont && (
+        <div className="space-y-2 rounded border border-[#2c2c2e] bg-[#19191a] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-xs text-white" title={selectedFont.display_name}>
+              {selectedFont.display_name}
+            </span>
+            <span className="shrink-0 text-[10px] text-gray-500">
+              {formatFileSize(selectedFont.file_size)}
+            </span>
+          </div>
+          <div
+            className="space-y-1 text-sm text-white"
+            style={{ fontFamily: `"${selectedFont.family_name}", sans-serif` }}
+          >
+            <p>{ENGLISH_PREVIEW}</p>
+            <p dir="rtl">{URDU_PREVIEW}</p>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void selectFont(selectedFont)}
+              className="rounded border border-[#333] px-2 py-1 text-[11px] text-gray-300 hover:bg-[#252527]"
+            >
+              Preview
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploading}
+              className="rounded border border-[#333] px-2 py-1 text-[11px] text-gray-300 hover:bg-[#252527] disabled:opacity-60"
+            >
+              Replace
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRemove()}
+              disabled={isRemoving}
+              className="rounded border border-red-900/70 px-2 py-1 text-[11px] text-red-300 hover:bg-red-950/30 disabled:opacity-60"
+            >
+              {isRemoving ? "Removing..." : "Remove"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {status && <p className="text-xs text-green-400">{status}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
+    </section>
+  );
+}

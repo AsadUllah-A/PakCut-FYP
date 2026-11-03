@@ -1,8 +1,9 @@
 "use client";
 
-import { Suspense, useState, useRef, useEffect, useMemo } from "react";
+import { Suspense, useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
+import CustomFontUpload, { FontAsset } from "@/components/caption-editor/CustomFontUpload";
 import TemplatesTab, { TemplateStyle } from "@/components/caption-editor/TemplatesTab";
 import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components/caption-editor/TransitionsTab";
 
@@ -204,7 +205,11 @@ function CaptionEditorContent() {
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   const [wordsPerPage, setWordsPerPage] = useState(6);
+  const [wordsPerLine, setWordsPerLine] = useState(3);
+  const [wordLayout, setWordLayout] = useState<NonNullable<TemplateStyle["wordLayout"]>>("uniform");
   const [fontFamily, setFontFamily] = useState("sans-serif");
+  const [selectedFont, setSelectedFont] = useState<FontAsset | null>(null);
+  const [selectedFontId, setSelectedFontId] = useState<string | null>(null);
   const [fontWeight, setFontWeight] = useState(700);
   const [textSize, setTextSize] = useState(38);
   const [fittedFontSize, setFittedFontSize] = useState(38);
@@ -214,6 +219,14 @@ function CaptionEditorContent() {
   const [textCase, setTextCase] = useState("none");
   const [primaryColor, setPrimaryColor] = useState("#FFFFFF");
   const [emphasisColor, setEmphasisColor] = useState("#22c55e");
+  const [backgroundColor, setBackgroundColor] = useState("#000000");
+  const [backgroundOpacity, setBackgroundOpacity] = useState(0);
+  const [outlineColor, setOutlineColor] = useState("#000000");
+  const [outlineWidth, setOutlineWidth] = useState(2);
+  const [shadowColor, setShadowColor] = useState("#000000");
+  const [shadowBlur, setShadowBlur] = useState(5);
+  const [borderRadius, setBorderRadius] = useState(6);
+  const [textShadow, setTextShadow] = useState(false);
   const [activeTransition, setActiveTransition] = useState("Fade");
 
   useEffect(() => {
@@ -316,7 +329,12 @@ function CaptionEditorContent() {
     if (!videoId) return;
     let cancelled = false;
     setEditsLoaded(false);
-    void apiFetch<{ positions: SavedPosition[]; version: number }>(
+    void apiFetch<{
+      positions: SavedPosition[];
+      custom_font_id: string | null;
+      style: Partial<TemplateStyle>;
+      version: number;
+    }>(
       `/api/videos/${videoId}/caption-edits`
     )
       .then((data) => {
@@ -334,6 +352,29 @@ function CaptionEditorContent() {
           }))
         );
         editVersionRef.current = data.version;
+        setSelectedFontId(data.custom_font_id);
+        const savedStyle = data.style || {};
+        if (savedStyle.fontFamily) setFontFamily(savedStyle.fontFamily);
+        if (savedStyle.fontWeight !== undefined) setFontWeight(savedStyle.fontWeight);
+        if (savedStyle.textSize !== undefined) setTextSize(savedStyle.textSize);
+        if (savedStyle.letterSpacing !== undefined) setLetterSpacing(savedStyle.letterSpacing);
+        if (savedStyle.lineHeight !== undefined) setLineHeight(savedStyle.lineHeight);
+        if (savedStyle.textAlign) setTextAlign(savedStyle.textAlign);
+        if (savedStyle.textCase) setTextCase(savedStyle.textCase);
+        if (savedStyle.primaryColor) setPrimaryColor(savedStyle.primaryColor);
+        if (savedStyle.emphasisColor) setEmphasisColor(savedStyle.emphasisColor);
+        if (savedStyle.backgroundColor) setBackgroundColor(savedStyle.backgroundColor);
+        if (savedStyle.backgroundOpacity !== undefined) setBackgroundOpacity(savedStyle.backgroundOpacity);
+        if (savedStyle.outlineColor) setOutlineColor(savedStyle.outlineColor);
+        if (savedStyle.outlineWidth !== undefined) setOutlineWidth(savedStyle.outlineWidth);
+        if (savedStyle.shadowColor) setShadowColor(savedStyle.shadowColor);
+        if (savedStyle.shadowBlur !== undefined) setShadowBlur(savedStyle.shadowBlur);
+        if (savedStyle.borderRadius !== undefined) setBorderRadius(savedStyle.borderRadius);
+        if (savedStyle.textShadow !== undefined) setTextShadow(savedStyle.textShadow);
+        if (savedStyle.wordsPerLine !== undefined) setWordsPerLine(savedStyle.wordsPerLine);
+        if (savedStyle.wordsPerPage !== undefined) setWordsPerPage(savedStyle.wordsPerPage);
+        if (savedStyle.wordLayout) setWordLayout(savedStyle.wordLayout);
+        if (savedStyle.activeTransition) setActiveTransition(savedStyle.activeTransition);
         setEditsLoaded(true);
       })
       .catch(() => {
@@ -355,11 +396,39 @@ function CaptionEditorContent() {
           if (word.position) positions.push({ id: word.id, scope: "word", ...word.position });
         });
       });
+      const style: Partial<TemplateStyle> = {
+        fontFamily,
+        fontWeight,
+        textSize,
+        letterSpacing,
+        lineHeight,
+        textAlign,
+        textCase: textCase as TemplateStyle["textCase"],
+        primaryColor,
+        emphasisColor,
+        backgroundColor,
+        backgroundOpacity,
+        outlineColor,
+        outlineWidth,
+        shadowColor,
+        shadowBlur,
+        borderRadius,
+        textShadow,
+        wordsPerLine,
+        wordsPerPage,
+        wordLayout,
+        activeTransition,
+      };
       saveChainRef.current = saveChainRef.current
         .then(() =>
           apiFetch<{ version: number }>(`/api/videos/${videoId}/caption-edits`, {
             method: "PUT",
-            body: JSON.stringify({ positions, version: editVersionRef.current }),
+            body: JSON.stringify({
+              positions,
+              custom_font_id: selectedFont?.id ?? null,
+              style,
+              version: editVersionRef.current,
+            }),
           })
         )
         .then((data) => {
@@ -376,7 +445,33 @@ function CaptionEditorContent() {
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [captions, editsLoaded, videoId]);
+  }, [
+    activeTransition,
+    backgroundColor,
+    backgroundOpacity,
+    borderRadius,
+    captions,
+    editsLoaded,
+    emphasisColor,
+    fontFamily,
+    fontWeight,
+    letterSpacing,
+    lineHeight,
+    outlineColor,
+    outlineWidth,
+    primaryColor,
+    selectedFont,
+    shadowBlur,
+    shadowColor,
+    textAlign,
+    textCase,
+    textSize,
+    textShadow,
+    videoId,
+    wordLayout,
+    wordsPerLine,
+    wordsPerPage,
+  ]);
 
   const handleVideoError = () => {
     setVideoError("The uploaded video could not be loaded.");
@@ -606,6 +701,11 @@ function CaptionEditorContent() {
     setIsDraggingCaption(false);
   };
 
+  const handleCustomFontSelect = useCallback((font: FontAsset | null) => {
+    setSelectedFont(font);
+    setSelectedFontId(font?.id ?? null);
+  }, []);
+
   const handleExport = async () => {
     if (!videoId || captions.length === 0) {
       setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
@@ -653,8 +753,19 @@ function CaptionEditorContent() {
               text_align: textAlign,
               text_case: textCase,
               primary_color: primaryColor,
+              custom_font_id: selectedFontId,
               emphasis_color: emphasisColor,
+              words_per_line: wordsPerLine,
               words_per_page: wordsPerPage,
+              word_layout: wordLayout,
+              background_color: backgroundColor,
+              background_opacity: backgroundOpacity,
+              outline_color: outlineColor,
+              outline_width: outlineWidth,
+              shadow_color: shadowColor,
+              shadow_blur: shadowBlur,
+              border_radius: borderRadius,
+              text_shadow: textShadow,
               caption_position_x: captionPosition.x,
               caption_position_y: captionPosition.y,
               active_transition: activeTransition,
@@ -691,8 +802,23 @@ function CaptionEditorContent() {
     if (style.textCase) setTextCase(style.textCase);
     if (style.primaryColor) setPrimaryColor(style.primaryColor);
     if (style.emphasisColor) setEmphasisColor(style.emphasisColor);
+    if (style.backgroundColor) setBackgroundColor(style.backgroundColor);
+    if (style.backgroundOpacity !== undefined) setBackgroundOpacity(style.backgroundOpacity);
+    if (style.outlineColor) setOutlineColor(style.outlineColor);
+    if (style.outlineWidth !== undefined) setOutlineWidth(style.outlineWidth);
+    if (style.shadowColor) setShadowColor(style.shadowColor);
+    if (style.shadowBlur !== undefined) setShadowBlur(style.shadowBlur);
+    if (style.borderRadius !== undefined) setBorderRadius(style.borderRadius);
+    if (style.textShadow !== undefined) setTextShadow(style.textShadow);
+    if (style.wordsPerLine !== undefined) setWordsPerLine(style.wordsPerLine);
+    if (style.wordLayout) setWordLayout(style.wordLayout);
+    if (style.positionY !== undefined) {
+      setCaptionPosition((position) => ({ ...position, y: style.positionY as number }));
+    }
     if (style.activeTransition) setActiveTransition(style.activeTransition);
   };
+
+  const effectiveFontFamily = selectedFont?.family_name || fontFamily;
 
   useEffect(() => {
     const box = groupOverlayRef.current;
@@ -1001,7 +1127,7 @@ function CaptionEditorContent() {
                       TRANSITION_CONFIGS[activeTransition as TransitionType]?.cssClass || ""
                     }`}
                     style={{
-                      fontFamily: fontFamily,
+                      fontFamily: effectiveFontFamily,
                       fontSize: `${previewFontSize}px`,
                       fontWeight: fontWeight,
                       letterSpacing: `${previewLetterSpacing}px`,
@@ -1019,7 +1145,7 @@ function CaptionEditorContent() {
                       const isCustomMovedWord = Boolean(wItem.position);
                       const isSelectedAndInWordMode = positionMode === "word" && wItem.id === selectedWordId;
 
-                      const wFontFamily = wItem.style?.fontFamily || fontFamily;
+                      const wFontFamily = wItem.style?.fontFamily || effectiveFontFamily;
                       const wFontWeight = wItem.style?.fontWeight || fontWeight;
                       const wTextSize = wItem.style?.textSize
                         ? videoFrame
@@ -1073,7 +1199,7 @@ function CaptionEditorContent() {
               const isSelectedAndActive = positionMode === "word" && wItem.id === selectedWordId;
               const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
 
-              const wFontFamily = wItem.style?.fontFamily || fontFamily;
+              const wFontFamily = wItem.style?.fontFamily || effectiveFontFamily;
               const wFontWeight = wItem.style?.fontWeight || fontWeight;
               const wTextSize = wItem.style?.textSize
                 ? videoFrame
@@ -1186,12 +1312,10 @@ function CaptionEditorContent() {
           <div className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-6">
             {activeRightTab === "Text" && (
               <>
-                <div className="text-xs text-gray-400 bg-neutral-900 p-2 rounded border border-neutral-800 mb-2">
-                  Targeting:{" "}
-                  <strong className="text-green-400">
-                    {positionMode === "word" && selectedWordId ? "Selected Word" : "Global Caption Group"}
-                  </strong>
-                </div>
+                <CustomFontUpload
+                  selectedFontId={selectedFontId}
+                  onSelect={handleCustomFontSelect}
+                />
 
                 <div>
                   <label className="text-xs text-gray-400 block mb-1">Font Family</label>

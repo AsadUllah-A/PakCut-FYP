@@ -2,7 +2,6 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
-from typing import Literal
 
 CaptionTransition = Literal[
     "None", "Cut", "Fade", "Pop", "Zoom", "Focus", "Scale", "Slide L/R", "Slide U/D"
@@ -57,9 +56,9 @@ class CaptionJobResponse(BaseModel):
     video_id: str
     status: Literal["queued", "processing", "completed", "failed", "cancelled"]
     method: str
-    model_name: str
-    device: str
-    compute_type: str
+    model_name: str = "nova-2"
+    device: str = "cloud_api"
+    compute_type: str = "api"
     attempts: int
     progress: int = Field(..., ge=0, le=100)
     created_at: datetime
@@ -75,7 +74,7 @@ class CaptionStatusResponse(CaptionJobResponse):
 
 
 # ==========================================
-# EXPORT SCHEMAS (Added Active Transition Support)
+# EXPORT SCHEMAS (Active Transition Support)
 # ==========================================
 
 class CaptionExportStyle(BaseModel):
