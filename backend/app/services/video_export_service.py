@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 import re
 import subprocess
-import unicodedata
 from pathlib import Path
 from typing import Iterable
 
@@ -27,8 +26,6 @@ class VideoExportError(RuntimeError):
 
 
 _TIMING_EPSILON = 0.001
-_TRANSITION_MS = 180
-_CONTAINMENT_MARGIN = 8.0
 
 
 def _is_rtl_text(value: str) -> bool:
@@ -199,113 +196,6 @@ def _format_word_text(
     return f"{{{override}}}{text}"
 
 
-def _glyph_advance(char: str, font_family: str) -> float:
-    """Return a conservative, font-independent advance ratio for one code point.
-
-    Exact shaped-font metrics are unavailable without an additional dependency.
-    Combining marks therefore have zero advance, while wide East Asian/emoji
-    glyphs and ordinary letters use separate conservative ratios.
-    """
-    category = unicodedata.category(char)
-    if category.startswith("M") or category in {"Cf", "Cc"}:
-        return 0.0
-    if char.isspace():
-        return 0.35
-    if unicodedata.east_asian_width(char) in {"W", "F"}:
-        return 1.0
-    if "\u0600" <= char <= "\u08ff":
-        return 0.72
-    if char in "MW@#%&":
-        return 0.82
-    if char in "ilI.,'`:;!|":
-        return 0.30
-    if font_family in {"monospace", "'Courier New', Courier, monospace"}:
-        return 0.60
-    return 0.58
-
-
-def _estimate_word_width(
-    word: ExportCaptionWord,
-    style: CaptionExportStyle,
-    word_index: int,
-    word_count: int,
-    scale_factor: float,
-) -> float:
-    font_family = word.font_family or style.font_family
-    font_size = (word.text_size if word.text_size is not None else style.text_size) * scale_factor
-    font_weight = word.font_weight if word.font_weight is not None else style.font_weight
-    weight_factor = 1.04 if font_weight >= 800 else 1.02 if font_weight >= 600 else 1.0
-    visual_scale = 1.0
-    if style.word_layout in {"center-pop", "first-pop", "last-pop"}:
-        target = {
-            "center-pop": word_count // 2,
-            "first-pop": 0,
-            "last-pop": word_count - 1,
-        }[style.word_layout]
-        if word_index == target:
-            visual_scale = 1.4
-    elif style.word_layout == "alternate-color" and word_index == word_count // 2:
-        visual_scale = 1.2
-    elif style.word_layout == "staggered":
-        visual_scale = 1.2 if word_index % 2 == 0 else 0.85
-    glyph_width = sum(_glyph_advance(char, font_family) for char in word.word)
-    return glyph_width * font_size * weight_factor * visual_scale
-
-
-def _estimate_caption_geometry(
-    words: list[ExportCaptionWord],
-    style: CaptionExportStyle,
-    video_height: int,
-) -> tuple[float, float]:
-    """Estimate caption bounds conservatively; exact font shaping is unavailable.
-
-    This intentionally does not claim font-specific containment. Border radius is
-    also not representable by the current ASS/libass rendering path.
-    """
-    scale_factor = video_height / 1080.0
-    lines: list[list[ExportCaptionWord]] = []
-    for index in range(0, len(words), style.words_per_line):
-        lines.append(words[index : index + style.words_per_line])
-    if not lines:
-        lines = [[]]
-    widths = []
-    for line in lines:
-        width = 0.0
-        for index, word in enumerate(line):
-            width += _estimate_word_width(word, style, index, len(words), scale_factor)
-            if index:
-                width += style.text_size * scale_factor * 0.35 + style.letter_spacing * scale_factor
-        widths.append(width)
-    font_size = style.text_size * scale_factor
-    line_height = font_size * 1.25
-    outline = style.outline_width * scale_factor
-    return max(widths) + (2 * outline) + _CONTAINMENT_MARGIN, len(lines) * line_height + (2 * outline) + _CONTAINMENT_MARGIN
-
-
-def _contained_position(
-    requested_x: float,
-    requested_y: float,
-    width: float,
-    height: float,
-    style: CaptionExportStyle,
-    video_width: int,
-    video_height: int,
-) -> tuple[int, int]:
-    alignment = _alignment(style.text_align)
-    x = max(0.0, min(100.0, requested_x)) / 100.0 * video_width
-    y = max(0.0, min(100.0, requested_y)) / 100.0 * video_height
-    half_width = width / 2
-    half_height = height / 2
-    if alignment in {4, 7}:
-        x = min(max(x, _CONTAINMENT_MARGIN), video_width - width)
-    elif alignment in {6, 9}:
-        x = min(max(x, width), video_width - _CONTAINMENT_MARGIN)
-    else:
-        x = min(max(x, half_width), video_width - half_width)
-    y = min(max(y, half_height), video_height - half_height)
-    return round(x), round(y)
-
-
 def _dialogue(
     start: float,
     end: float,
@@ -318,8 +208,6 @@ def _dialogue(
     position_y: float | None = None,
     transition: str | None = None,
     is_entry_frame: bool = False,
-    estimated_width: float | None = None,
-    estimated_height: float | None = None,
     shadow_only: bool = False,
 ) -> str:
     alignment = _alignment(style.text_align)
@@ -336,19 +224,8 @@ def _dialogue(
     x_percent = max(0.0, min(100.0, requested_x))
     y_percent = max(0.0, min(100.0, requested_y))
 
-    if estimated_width is not None and estimated_height is not None:
-        x, y = _contained_position(
-            x_percent,
-            y_percent,
-            estimated_width,
-            estimated_height,
-            style,
-            video_width,
-            video_height,
-        )
-    else:
-        x = round((x_percent / 100.0) * video_width)
-        y = round((y_percent / 100.0) * video_height)
+    x = round((x_percent / 100.0) * video_width)
+    y = round((y_percent / 100.0) * video_height)
     letter_spacing = style.letter_spacing * scale_factor
 
     transition_tag = _get_transition_override(transition, x, y, video_width, video_height, is_entry_frame)
@@ -475,8 +352,6 @@ def build_ass(
                     ]
                     ordered_shadow = list(reversed(shadow_words)) if is_rtl else shadow_words
                     shadow_line_text = ("\u200f" if is_rtl else "") + _wrap_words(ordered_shadow, segment_style.words_per_line)
-                    visible_words = [w for w in chunk if w.position_x is None or w.position_y is None]
-                    geometry = _estimate_caption_geometry(visible_words, segment_style, video_height)
                     # Staggered keeps inline shaping and spacing; its frontend vertical
                     # offsets are unsupported by a single ASS event.
 
@@ -495,8 +370,6 @@ def build_ass(
                                 video_height,
                                 segment.position_x,
                                 segment.position_y,
-                                estimated_width=geometry[0],
-                                estimated_height=geometry[1],
                                 shadow_only=True,
                             )
                         )
@@ -513,8 +386,6 @@ def build_ass(
                             segment.position_y,
                             transition=active_transition,
                             is_entry_frame=is_entry,
-                            estimated_width=geometry[0],
-                            estimated_height=geometry[1],
                         )
                     )
 
@@ -530,7 +401,6 @@ def build_ass(
                                 scale_factor=scale_factor,
                                 hide_if_custom_moved=False,
                             )
-                            word_geometry = _estimate_caption_geometry([w], segment_style, video_height)
                             if segment_style.text_shadow:
                                 standalone_shadow = _format_word_text(
                                     w,
@@ -553,8 +423,6 @@ def build_ass(
                                         video_height,
                                         w.position_x,
                                         w.position_y,
-                                        estimated_width=word_geometry[0],
-                                        estimated_height=word_geometry[1],
                                         shadow_only=True,
                                     )
                                 )
@@ -571,13 +439,10 @@ def build_ass(
                                     w.position_y,
                                     transition=active_transition,
                                     is_entry_frame=is_entry,
-                                    estimated_width=word_geometry[0],
-                                    estimated_height=word_geometry[1],
                                 )
                             )
         else:
             fallback_word = ExportCaptionWord(word=segment.text, start=segment.start, end=segment.end)
-            geometry = _estimate_caption_geometry([fallback_word], segment_style, video_height)
             plain_text = (
                 ("\u200f" if _is_rtl_text(segment.text) else "")
                 + _ass_text(_display_text(segment.text, segment_style.text_case))
@@ -594,8 +459,6 @@ def build_ass(
                         video_height,
                         segment.position_x,
                         segment.position_y,
-                        estimated_width=geometry[0],
-                        estimated_height=geometry[1],
                         shadow_only=True,
                     )
                 )
@@ -612,8 +475,6 @@ def build_ass(
                     segment.position_y,
                     transition=active_transition,
                     is_entry_frame=True,
-                    estimated_width=geometry[0],
-                    estimated_height=geometry[1],
                 )
             )
 
@@ -664,48 +525,53 @@ def probe_video_dimensions(
 
 def render_captioned_video(
     input_path: Path,
-    ass_path: Path,
+    ass_path: Path | None,
     output_path: Path,
     ffmpeg_binary: str = "ffmpeg",
     fonts_dir: Path | None = None,
 ) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    resolved_fonts_dir = fonts_dir or ass_path.parent / "fonts"
-    if not resolved_fonts_dir.is_dir() and _PACKAGED_FONTS_DIR.is_dir():
-        resolved_fonts_dir = _PACKAGED_FONTS_DIR
-    subtitle_filter = f"ass=filename='{_filter_path(ass_path)}'"
-    if resolved_fonts_dir.is_dir():
-        subtitle_filter += f":fontsdir='{_filter_path(resolved_fonts_dir)}'"
+    ffmpeg_args = [
+        ffmpeg_binary,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(input_path),
+    ]
+    if ass_path is not None:
+        resolved_fonts_dir = fonts_dir or ass_path.parent / "fonts"
+        if not resolved_fonts_dir.is_dir() and _PACKAGED_FONTS_DIR.is_dir():
+            resolved_fonts_dir = _PACKAGED_FONTS_DIR
+        subtitle_filter = f"ass=filename='{_filter_path(ass_path)}'"
+        if resolved_fonts_dir.is_dir():
+            subtitle_filter += f":fontsdir='{_filter_path(resolved_fonts_dir)}'"
+        ffmpeg_args.extend(["-vf", subtitle_filter])
+    ffmpeg_args.extend(
+        [
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            "-y",
+            str(output_path),
+        ]
+    )
     try:
         subprocess.run(
-            [
-                ffmpeg_binary,
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-i",
-                str(input_path),
-                "-vf",
-                subtitle_filter,
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a?",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "18",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                "-movflags",
-                "+faststart",
-                "-y",
-                str(output_path),
-            ],
+            ffmpeg_args,
             check=True,
             capture_output=True,
             text=True,

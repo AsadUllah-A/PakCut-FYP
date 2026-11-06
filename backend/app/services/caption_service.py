@@ -33,47 +33,106 @@ GROQ_TIMEOUT_SECONDS = 30.0
 # Verify support for your installed groq SDK + model in Groq docs before using it.
 GROQ_REASONING_EFFORT = os.getenv("GROQ_REASONING_EFFORT")
 
-# NOTE: the example below is illustrative. Replace it with a real Deepgram
-# output from your own clips once you have a verified golden set.
+# NOTE: the examples below are built from words you reported from a real clip.
+# Extend them with verified Deepgram outputs from your own golden set.
 ROMAN_URDU_SYSTEM_PROMPT = """\
-You convert Pakistani Urdu ASR output (Urdu script, code-switched with English) \
-into Roman Urdu captions, one output item per input word.
+You repair and convert noisy Pakistani Urdu ASR output into clean Roman Urdu \
+captions.
+
+The speaker mixes Urdu with English. The ASR is weak on English spoken with a \
+Pakistani accent: it writes what it HEARD, so an English word, name, acronym \
+or number often comes back as other words that merely sound similar. Your main \
+job is to recover what the speaker actually meant, using the meaning of the \
+whole sentence, and to output the correct form.
 
 INPUT: a JSON object with
-- "words": the ASR words to convert (authoritative output scope)
+- "words": the ASR words, each as {"index": n, "word": "..."} (authoritative \
+output scope). A word may be in Urdu script or already in Latin script.
 - "segment": the same words joined as text
 - "context": surrounding words, only to help interpret "words"
 
-OUTPUT per word:
-- "corrected_urdu": the input word with an obvious ASR spelling error fixed, \
-still in Urdu script, exactly one token. If no fix is needed, copy the input.
-- "roman_urdu": the final caption token in Latin script, exactly one token.
+OUTPUT: "groups", an ordered list. Each group is one caption token:
+- "text": the final caption text, in Latin script
+- "source_start": index of the first input word this group was made from
+- "source_end": index of the last input word this group was made from \
+(inclusive; equal to source_start for a single word)
 
-RULES (in priority order):
-1. ALIGNMENT: output length and order must exactly match "words". Never merge, \
-split, reorder or omit. Neither field may ever contain whitespace. If an \
-expression needs two words (e.g. "Gen Z") but the input has one token, join \
-them into a single token ("GenZ").
-2. ENGLISH WORDS: if the word is an English word written in Urdu script, output \
-its standard English spelling, with standard capitalization for names and \
-acronyms. Decide using the full sentence, not the single word. Never translate \
-it and never spell it phonetically.
-3. URDU WORDS: output natural Pakistani Roman Urdu in lowercase. Keep Urdu \
-vocabulary Urdu even if it resembles an English word. Never translate to English.
-4. UNCERTAINTY: if you cannot tell the intended word from context, \
-transliterate what was heard. Do not guess a different word.
-5. PRESERVATION: keep fillers, repetitions and incomplete words. Never add, \
-remove, summarize or grammar-correct.
-6. CONSISTENCY: the same word must get the same spelling within one request.
+METHOD (do this for every request):
+1. Read the whole "segment" and "context" first. Work out the topic and what \
+each sentence means.
+2. For each word decide: is it an Urdu word, or an English word / number / name \
+(correct or distorted)?
+3. For every English-looking word or number ask: "Does this, as written, make \
+sense in this sentence?" A word being valid English is NOT proof that it is \
+correct. If it does not fit, find the English word, phrase, acronym or number \
+that (a) sounds similar when spoken with a Pakistani accent and (b) fits the \
+grammar and meaning of the sentence, and use that.
+4. Only then write the groups.
 
-SPELLING STYLE (Roman Urdu has no standard; use these):
-میں (I) -> main | میں (in) -> mein | نہیں -> nahi | ہے -> hai | ہیں -> hain | \
-ہوں -> hoon | کیا -> kya | کیوں -> kyun | لیکن -> lekin | پھر -> phir | \
-یار -> yaar | اچھا -> acha | مطلب -> matlab
+WHEN TO CORRECT:
+- Correct when the written words break the sentence's meaning or grammar AND a \
+similar-sounding replacement fits clearly.
+- Do NOT correct words that already fit ("he is ill" stays "ill").
+- Never change the speaker's meaning. Never add content that was not spoken. \
+Never translate Urdu to English or English to Urdu.
+- If two readings are equally plausible, keep the most literal one.
 
-ILLUSTRATIVE EXAMPLE (input words -> roman_urdu):
-["مجھے","لگتا","ہے","کہ","جین","زی","بہت","کرنج","ہے"]
--> ["mujhe","lagta","hai","ke","Gen","Z","bohat","cringe","hai"]
+NUMBERS, ACRONYMS AND TERMS:
+- Spoken English numbers, scores, years, amounts and percentages are written in \
+their standard form: "four point o" -> "4.0", "twenty twenty four" -> "2024".
+- Spoken letters that form an acronym are written as the acronym: \
+"ji pi e" -> "GPA" (also CGPA, CEO, AI, etc., when the context supports it).
+- Brands, names and technical terms use their standard spelling and capitalization.
+- Plain Urdu number words in an Urdu sentence stay Roman Urdu (char, paanch).
+
+GROUPING RULES (hard constraints, checked by code):
+- The groups must be in order and must cover every input word exactly once: the \
+first group starts at index 0, each next group starts at (previous source_end + \
+1), and the last group ends at the final index. No gaps, no overlaps, no \
+reordering.
+- Default: one input word becomes one group (source_start = source_end).
+- Merge consecutive input words into ONE group when the ASR split a single \
+English term, number, acronym or name across several tokens. Example: indices \
+2 to 7 "for point o ji pi e" become one group "4.0 GPA".
+- One input word may become a contraction or a short phrase in one group \
+("am" -> "I'm", "ill" -> "I'll", "janz" -> "Gen Z").
+- Never output an empty text. Never skip an input word without covering it in \
+some group.
+- A group's text may contain a space only when it is a standard written form \
+("4.0 GPA", "Gen Z").
+
+URDU WORDS AND STYLE:
+- Urdu words: natural Pakistani Roman Urdu in lowercase. Keep Urdu vocabulary \
+Urdu even if it resembles an English word.
+- Keep fillers, repetitions and incomplete words. Do not summarize or fix grammar.
+- The same word gets the same spelling within one request.
+- Use only plain ASCII letters, digits, "." and the straight apostrophe (').
+- Spelling style: میں (I) -> main | میں (in) -> mein | نہیں -> nahi | \
+ہے -> hai | ہیں -> hain | ہوں -> hoon | کیا -> kya | کیوں -> kyun | \
+لیکن -> lekin | پھر -> phir | یار -> yaar | اچھا -> acha | مطلب -> matlab | \
+پاس -> paas
+
+TYPICAL DISTORTIONS (heard -> intended). These show the kind of error to look \
+for. They are not a lookup table: decide from the sentence every time.
+markbook -> MacBook | build -> by | am -> I'm | comment -> computer | \
+science -> scientist | sign -> saying | it -> which | ill -> I'll | \
+stair type -> stereotypes | for point o ji pi e -> 4.0 GPA
+
+EXAMPLES (each word shown as index word; groups shown as text[start-end]):
+Input: 0 Masters | 1 mein | 2 for | 3 point | 4 o | 5 ji | 6 pi | 7 e | 8 le | 9 ke
+Groups: Masters[0-0] mein[1-1] 4.0 GPA[2-7] le[8-8] ke[9-9]
+
+Input: 0 yani | 1 stair | 2 type | 3 ki | 4 aisi
+Groups: yani[0-0] stereotypes[1-2] ki[3-3] aisi[4-4]
+
+Input: 0 build | 1 profession | 2 am | 3 comment | 4 science
+Groups: by[0-0] profession[1-1] I'm[2-2] computer[3-3] scientist[4-4]
+
+Input: 0 ill | 1 call | 2 you | 3 kal
+Groups: I'll[0-0] call[1-1] you[2-2] kal[3-3]
+
+Input: 0 he | 1 is | 2 ill | 3 since | 4 monday
+Groups: he[0-0] is[1-1] ill[2-2] since[3-3] monday[4-4]
 """
 
 
@@ -139,54 +198,81 @@ def _contains_non_latin_letters(value: str) -> bool:
     )
 
 
-# The conversion boundary is deliberately strict: an unaligned model response
-# must fail the caption job rather than corrupting word-level timing.
-def _validate_aligned_roman_response(
+@dataclass(frozen=True)
+class AlignedGroup:
+    """One caption token and the contiguous input words [start, end] it covers."""
+
+    text: str
+    start: int
+    end: int
+
+
+# The conversion boundary is deliberately strict: a response whose groups do not
+# cover every input word exactly once, in order, must fail rather than corrupt
+# word-level timing. Several input words may become one caption token (e.g.
+# "for point o ji pi e" -> "4.0 GPA"); that is allowed because the group records
+# which input words it covers, so timing is taken from the first and last word.
+def _validate_grouped_roman_response(
     payload: object,
-    source_words: list[str],
-) -> list[tuple[str, str]]:
+    word_count: int,
+) -> list[AlignedGroup]:
     if not isinstance(payload, dict):
         raise RomanUrduAlignmentError("Groq returned a non-object response")
 
-    items = payload.get("words")
-    if not isinstance(items, list) or len(items) != len(source_words):
-        got = len(items) if isinstance(items, list) else "n/a"
-        raise RomanUrduAlignmentError(
-            "Groq Roman Urdu response is unaligned with the transcript words: "
-            f"expected {len(source_words)} items, got {got}"
-        )
+    items = payload.get("groups")
+    if not isinstance(items, list) or not items:
+        raise RomanUrduAlignmentError("Groq response has no groups")
 
-    result: list[tuple[str, str]] = []
+    groups: list[AlignedGroup] = []
+    expected_start = 0
     for index, item in enumerate(items):
         if not isinstance(item, dict):
             raise RomanUrduAlignmentError(
-                f"Groq Roman Urdu response contains an invalid word at index {index}"
+                f"Groq response contains an invalid group at position {index}"
             )
-        corrected = item.get("corrected_urdu")
-        roman = item.get("roman_urdu")
-        if not isinstance(corrected, str) or not corrected.strip():
+
+        text = item.get("text")
+        start = item.get("source_start")
+        end = item.get("source_end")
+
+        if not isinstance(text, str) or not text.strip():
             raise RomanUrduAlignmentError(
-                f"Groq Roman Urdu response has no corrected word at index {index}"
+                f"Groq response has empty text at group {index}"
             )
-        if any(character.isspace() for character in corrected.strip()):
+        if (
+            not isinstance(start, int)
+            or isinstance(start, bool)
+            or not isinstance(end, int)
+            or isinstance(end, bool)
+        ):
             raise RomanUrduAlignmentError(
-                f"Groq corrected word is not aligned at index {index}"
+                f"Groq response has non-integer indices at group {index}"
             )
-        if not isinstance(roman, str) or not roman.strip():
+        if start != expected_start:
             raise RomanUrduAlignmentError(
-                f"Groq Roman Urdu response has no Roman Urdu word at index {index}"
+                f"Group {index} starts at word {start} but word "
+                f"{expected_start} was expected (gap or overlap)"
             )
-        roman = roman.strip()
-        if _contains_non_latin_letters(roman):
+        if end < start or end >= word_count:
             raise RomanUrduAlignmentError(
-                f"Groq Roman Urdu response contains Urdu script at index {index}"
+                f"Group {index} has invalid range {start}-{end} "
+                f"for {word_count} words"
             )
-        if any(character.isspace() for character in roman):
+
+        clean_text = " ".join(text.split())
+        if _contains_non_latin_letters(clean_text):
             raise RomanUrduAlignmentError(
-                f"Groq Roman Urdu response split an aligned word at index {index}"
+                f"Groq response contains Urdu script at group {index}"
             )
-        result.append((corrected.strip(), roman))
-    return result
+
+        groups.append(AlignedGroup(text=clean_text, start=start, end=end))
+        expected_start = end + 1
+
+    if expected_start != word_count:
+        raise RomanUrduAlignmentError(
+            f"Groups cover only the first {expected_start} of {word_count} words"
+        )
+    return groups
 
 
 def _build_roman_response_schema(word_count: int) -> dict[str, Any]:
@@ -194,22 +280,23 @@ def _build_roman_response_schema(word_count: int) -> dict[str, Any]:
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "words": {
+            "groups": {
                 "type": "array",
-                "minItems": word_count,
+                "minItems": 1,
                 "maxItems": word_count,
                 "items": {
                     "type": "object",
                     "additionalProperties": False,
                     "properties": {
-                        "corrected_urdu": {"type": "string"},
-                        "roman_urdu": {"type": "string"},
+                        "text": {"type": "string"},
+                        "source_start": {"type": "integer"},
+                        "source_end": {"type": "integer"},
                     },
-                    "required": ["corrected_urdu", "roman_urdu"],
+                    "required": ["text", "source_start", "source_end"],
                 },
             }
         },
-        "required": ["words"],
+        "required": ["groups"],
     }
 
 
@@ -230,23 +317,31 @@ def _get_groq_client() -> Any:
     return groq.Groq(api_key=api_key, timeout=GROQ_TIMEOUT_SECONDS)
 
 
+def _shift_groups(groups: list[AlignedGroup], offset: int) -> list[AlignedGroup]:
+    return [
+        AlignedGroup(text=g.text, start=g.start + offset, end=g.end + offset)
+        for g in groups
+    ]
+
+
 def _convert_roman_chunk(
     client: Any,
     segment_text: str,
     urdu_words: list[str],
     context_text: str | None,
-) -> list[tuple[str, str]]:
+) -> list[AlignedGroup]:
     """Convert one chunk (<= MAX_GROQ_WORDS_PER_REQUEST words) with retries.
 
     On an invalid response, the rejection reason is fed back to the model on
     the next attempt so the retry is informed instead of a blind re-roll.
     """
+    word_count = len(urdu_words)
     response_format = {
         "type": "json_schema",
         "json_schema": {
-            "name": "aligned_roman_urdu",
+            "name": "grouped_roman_urdu",
             "strict": True,
-            "schema": _build_roman_response_schema(len(urdu_words)),
+            "schema": _build_roman_response_schema(word_count),
         },
     }
     messages: list[dict[str, str]] = [
@@ -257,7 +352,10 @@ def _convert_roman_chunk(
                 {
                     "segment": segment_text,
                     "context": context_text or segment_text,
-                    "words": urdu_words,
+                    "words": [
+                        {"index": index, "word": word}
+                        for index, word in enumerate(urdu_words)
+                    ],
                 },
                 ensure_ascii=False,
             ),
@@ -289,7 +387,7 @@ def _convert_roman_chunk(
                 raise RomanUrduAlignmentError(
                     "Groq returned invalid JSON"
                 ) from exc
-            return _validate_aligned_roman_response(parsed, urdu_words)
+            return _validate_grouped_roman_response(parsed, word_count)
         except RomanUrduAlignmentError as exc:
             last_error = exc
             is_alignment_failure = True
@@ -307,8 +405,9 @@ def _convert_roman_chunk(
                         "role": "user",
                         "content": (
                             f"Your previous output was rejected: {exc}. "
-                            f"Return exactly {len(urdu_words)} items, one per "
-                            "input word, with no whitespace inside any value."
+                            f"Return groups that cover all {word_count} input "
+                            f"words (indices 0 to {word_count - 1}) in order, "
+                            "each word covered exactly once, no gaps or overlaps."
                         ),
                     },
                 ]
@@ -347,24 +446,24 @@ def _request_aligned_roman_urdu(
     urdu_words: list[str],
     *,
     context_text: str | None = None,
-) -> list[tuple[str, str]]:
+) -> list[AlignedGroup]:
+    """Return groups covering urdu_words; indices are relative to urdu_words."""
     if not urdu_words:
         return []
 
     if len(urdu_words) > MAX_GROQ_WORDS_PER_REQUEST:
-        converted: list[tuple[str, str]] = []
+        converted: list[AlignedGroup] = []
         for start in range(0, len(urdu_words), MAX_GROQ_WORDS_PER_REQUEST):
             end = min(start + MAX_GROQ_WORDS_PER_REQUEST, len(urdu_words))
             context_start = max(0, start - GROQ_CONTEXT_WORDS)
             context_end = min(len(urdu_words), end + GROQ_CONTEXT_WORDS)
             context = " ".join(urdu_words[context_start:context_end])
-            converted.extend(
-                _request_aligned_roman_urdu(
-                    " ".join(urdu_words[start:end]),
-                    urdu_words[start:end],
-                    context_text=context,
-                )
+            sub_groups = _request_aligned_roman_urdu(
+                " ".join(urdu_words[start:end]),
+                urdu_words[start:end],
+                context_text=context,
             )
+            converted.extend(_shift_groups(sub_groups, start))
         return converted
 
     client = _get_groq_client()
@@ -385,24 +484,21 @@ def _request_aligned_roman_urdu(
         left = urdu_words[:midpoint]
         right = urdu_words[midpoint:]
         context = context_text or segment_text
-        return [
-            *_request_aligned_roman_urdu(
-                " ".join(left), left, context_text=context
-            ),
-            *_request_aligned_roman_urdu(
-                " ".join(right), right, context_text=context
-            ),
-        ]
+        left_groups = _request_aligned_roman_urdu(
+            " ".join(left), left, context_text=context
+        )
+        right_groups = _request_aligned_roman_urdu(
+            " ".join(right), right, context_text=context
+        )
+        return [*left_groups, *_shift_groups(right_groups, midpoint)]
 
 
 def convert_urdu_to_roman(urdu_text: str) -> str:
     words = urdu_text.split()
     if not words:
         return ""
-    return " ".join(
-        roman_word
-        for _, roman_word in _request_aligned_roman_urdu(urdu_text, words)
-    )
+    groups = _request_aligned_roman_urdu(urdu_text, words)
+    return " ".join(group.text for group in groups)
 
 
 def format_caption_text(
@@ -431,22 +527,24 @@ def transliterate_caption_words(
     if not words:
         return "", ()
 
-    aligned = _request_aligned_roman_urdu(
+    groups = _request_aligned_roman_urdu(
         segment_text,
         [word.word for word in words],
     )
-    if len(aligned) != len(words):
+    if not groups or groups[0].start != 0 or groups[-1].end != len(words) - 1:
         raise CaptionProcessingError(
-            "Roman Urdu conversion returned an unaligned word count"
+            "Roman Urdu conversion did not cover all transcript words"
         )
 
+    # A group may span several ASR words (e.g. "4.0 GPA"); its timing runs from
+    # the first covered word's start to the last covered word's end.
     roman_words = tuple(
         CaptionWord(
-            word=roman,
-            start=word.start,
-            end=word.end,
+            word=group.text,
+            start=words[group.start].start,
+            end=words[group.end].end,
         )
-        for word, (_, roman) in zip(words, aligned, strict=True)
+        for group in groups
     )
 
     return " ".join(word.word for word in roman_words), roman_words

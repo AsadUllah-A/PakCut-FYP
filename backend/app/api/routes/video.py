@@ -434,8 +434,6 @@ async def export_captioned_video(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found or unauthorized.")
     if response.data.get("status") != "uploaded" or not response.data.get("storage_path"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Video upload is not complete.")
-    if not payload.captions:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one caption is required for export.")
     font_record = (
         _owned_font_record(str(payload.style.custom_font_id), user_id)
         if payload.style.custom_font_id
@@ -453,7 +451,6 @@ async def export_captioned_video(
                 directory = Path(temp_dir)
                 suffix = Path(response.data["storage_path"]).suffix or ".video"
                 source = (directory / "source").with_suffix(suffix)
-                ass_file = directory / "captions.ass"
                 output = directory / "captioned.mp4"
                 export_style = payload.style
                 fonts_dir = None
@@ -474,10 +471,13 @@ async def export_captioned_video(
                         update={"font_family": validated.family_name}
                     )
                 video_width, video_height = probe_video_dimensions(source, get_settings().ffprobe_binary)
-                ass_file.write_text(
-                    build_ass(payload.captions, export_style, video_width, video_height),
-                    encoding="utf-8",
-                )
+                ass_file = None
+                if payload.captions:
+                    ass_file = directory / "captions.ass"
+                    ass_file.write_text(
+                        build_ass(payload.captions, export_style, video_width, video_height),
+                        encoding="utf-8",
+                    )
                 render_captioned_video(
                     source,
                     ass_file,

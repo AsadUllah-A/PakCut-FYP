@@ -4,7 +4,17 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 CaptionTransition = Literal[
-    "None", "Cut", "Fade", "Pop", "Zoom", "Focus", "Scale", "Slide L/R", "Slide U/D"
+    "None",
+    "Cut",
+    "Fade",
+    "Pop",
+    "Zoom",
+    "Focus",
+    "Scale",
+    "Slide L/R",
+    "Slide U/D",
+    "Bounce",
+    "Word Pop",
 ]
 
 from app.core.caption_options import (
@@ -112,6 +122,29 @@ class ExportCaptionSegment(BaseModel):
     position_x: float | None = None
     position_y: float | None = None
     words: list[ExportCaptionWord] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_timing(self):
+        if self.end <= self.start:
+            raise ValueError("Caption end must be greater than start")
+
+        for word in self.words:
+            if word.end <= word.start:
+                raise ValueError(
+                    f"Word '{word.word}' must have end greater than start"
+                )
+
+            if word.start < self.start - 0.001:
+                raise ValueError(
+                    f"Word '{word.word}' starts before its caption"
+                )
+
+            if word.end > self.end + 0.001:
+                raise ValueError(
+                    f"Word '{word.word}' ends after its caption"
+                )
+
+        return self
 
 
 class VideoMeta(BaseModel):

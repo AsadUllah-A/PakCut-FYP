@@ -139,6 +139,21 @@ class VideoExportServiceTests(unittest.TestCase):
             filter_index = command.index("-vf") + 1
             self.assertIn("fontsdir=", command[filter_index])
 
+    @patch("app.services.video_export_service.subprocess.run")
+    def test_render_without_captions_omits_subtitle_filter(self, run):
+        with TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "output.mp4"
+
+            def create_output(*args, **kwargs):
+                output_path.write_bytes(b"video")
+
+            run.side_effect = create_output
+            render_captioned_video(Path("input.mp4"), None, output_path)
+
+            command = run.call_args.args[0]
+            self.assertNotIn("-vf", command)
+            self.assertIn("-map", command)
+
     def test_build_ass_preserves_roman_order_without_rtl_reversal(self):
         ass = build_ass(
             [
@@ -180,7 +195,7 @@ class VideoExportServiceTests(unittest.TestCase):
         self.assertIn("\u200f", ass)
 
     def test_build_ass_rejects_invalid_word_timing(self):
-        with self.assertRaisesRegex(VideoExportError, "word timing"):
+        with self.assertRaisesRegex(ValidationError, "ends after its caption"):
             build_ass(
                 [
                     ExportCaptionSegment(
@@ -339,7 +354,7 @@ class VideoExportServiceTests(unittest.TestCase):
         self.assertIn(r"\3c&H000000&\bord4.00\4a&HFF&", ass)
         self.assertNotIn(r"\4c&HFF000000&", ass)
 
-    def test_build_ass_preserves_fitting_position_and_corrects_overflowing_edges(self):
+    def test_build_ass_preserves_requested_position_at_frame_edges(self):
         cases = (("left", 0, 50), ("right", 100, 50), ("top", 50, 0), ("bottom", 50, 100))
         for name, position_x, position_y in cases:
             with self.subTest(edge=name):
@@ -368,18 +383,8 @@ class VideoExportServiceTests(unittest.TestCase):
                 match = re.search(r"\\pos\((\d+),(\d+)\)", ass)
                 self.assertIsNotNone(match)
                 x, y = (int(value) for value in match.groups())
-                self.assertGreaterEqual(x, 0)
-                self.assertLessEqual(x, 1920)
-                self.assertGreaterEqual(y, 0)
-                self.assertLessEqual(y, 1080)
-                if name == "left":
-                    self.assertGreater(x, 0)
-                elif name == "right":
-                    self.assertLess(x, 1920)
-                elif name == "top":
-                    self.assertGreater(y, 0)
-                else:
-                    self.assertLess(y, 1080)
+                self.assertEqual(x, round(position_x / 100 * 1920))
+                self.assertEqual(y, round(position_y / 100 * 1080))
 
     def test_build_ass_contains_portrait_multiline_caption(self):
         ass = build_ass(
@@ -400,7 +405,7 @@ class VideoExportServiceTests(unittest.TestCase):
             1080,
             1920,
         )
-        self.assertNotIn(r"\pos(1058,1882)", ass)
+        self.assertIn(r"\pos(1058,1882)", ass)
         self.assertIn(r"\pos(", ass)
 
     def test_build_ass_supports_additional_transitions(self):
@@ -505,7 +510,7 @@ class VideoExportServiceTests(unittest.TestCase):
 
         self.assertIn("PlayResX: 1080", ass)
         self.assertIn("PlayResY: 1080", ass)
-        self.assertIn(r"\pos(1007,30)", ass)
+        self.assertIn(r"\pos(1080,0)", ass)
 
 
 if __name__ == "__main__":

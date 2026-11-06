@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -34,7 +35,10 @@ const CAPTION_LANGUAGES = ["urdu", "roman_urdu"] as const;
 type SpeakingLanguage = (typeof SPEAKING_LANGUAGES)[number];
 type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
 
-export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUploaderProps) {
+export default function VideoUploader({
+  onFileChange,
+  onUploadSuccess,
+}: VideoUploaderProps) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const latestRequest = useRef(0);
@@ -64,8 +68,10 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Selected Captions Language
-  const [speakingLanguage, setSpeakingLanguage] = useState<SpeakingLanguage>("urdu");
-  const [captionLanguage, setCaptionLanguage] = useState<CaptionLanguage>("roman_urdu");
+  const [speakingLanguage, setSpeakingLanguage] =
+    useState<SpeakingLanguage>("urdu");
+  const [captionLanguage, setCaptionLanguage] =
+    useState<CaptionLanguage>("roman_urdu");
 
   // AI Edit Options State
   const [editOptions, setEditOptions] = useState({
@@ -77,18 +83,47 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     autoReframe: false,
   });
 
-  const aiFeatures: Array<{ key: keyof typeof editOptions; label: string; desc: string }> = [
-    { key: "deadAir", label: "Dead-air removal", desc: "Automatically detects and removes silent pauses." },
-    { key: "fillerWord", label: "Filler-word removal", desc: "Detects and cuts out 'ums' and 'ahs'." },
-    { key: "sceneDetection", label: "Scene detection", desc: "Identifies shot changes to split clips." },
-    { key: "manualTrimming", label: "Manual trimming", desc: "Timeline editor to cut unwanted sections." },
-    { key: "audioEnhancement", label: "Audio enhancement", desc: "Cleans background noise." },
-    { key: "autoReframe", label: "Auto reframe", desc: "Tracks main subject for vertical aspect ratio." },
+  const aiFeatures: Array<{
+    key: keyof typeof editOptions;
+    label: string;
+    desc: string;
+  }> = [
+    {
+      key: "deadAir",
+      label: "Dead-air removal",
+      desc: "Automatically detects and removes silent pauses.",
+    },
+    {
+      key: "fillerWord",
+      label: "Filler-word removal",
+      desc: "Detects and cuts out 'ums' and 'ahs'.",
+    },
+    {
+      key: "sceneDetection",
+      label: "Scene detection",
+      desc: "Identifies shot changes to split clips.",
+    },
+    {
+      key: "manualTrimming",
+      label: "Manual trimming",
+      desc: "Timeline editor to cut unwanted sections.",
+    },
+    {
+      key: "audioEnhancement",
+      label: "Audio enhancement",
+      desc: "Cleans background noise.",
+    },
+    {
+      key: "autoReframe",
+      label: "Auto reframe",
+      desc: "Tracks main subject for vertical aspect ratio.",
+    },
   ];
 
   // Live Timer Effect for Elapsed Time Calculation
   useEffect(() => {
     let timer: NodeJS.Timeout;
+
     if (isGeneratingCaptions) {
       timer = setInterval(() => {
         setElapsedSeconds((prev) => prev + 1);
@@ -96,6 +131,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     } else {
       setElapsedSeconds(0);
     }
+
     return () => clearInterval(timer);
   }, [isGeneratingCaptions]);
 
@@ -104,13 +140,16 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
       setVideoUrl(null);
       return;
     }
+
     const url = URL.createObjectURL(file);
     setVideoUrl(url);
+
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
+
     const requestId = ++latestRequest.current;
     setError(null);
 
@@ -124,6 +163,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     const result = await validateVideoFile(files[0]);
 
     if (requestId !== latestRequest.current) return;
+
     setIsValidating(false);
 
     if (!result.ok) {
@@ -139,6 +179,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
+
     abortControllerRef.current = new AbortController();
 
     try {
@@ -161,8 +202,13 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
         console.log("Upload aborted by user.");
         return;
       }
+
       setIsUploading(false);
-      setError(err instanceof Error ? err.message : "Failed to upload video to Cloud storage.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to upload video to Cloud storage."
+      );
     }
   };
 
@@ -180,7 +226,9 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDragging(false);
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragging(false);
+    }
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -245,6 +293,7 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     setShowAiEditPopup(false);
     setIsGeneratingCaptions(false);
     setCaptionProgress(1);
+
     onFileChange?.(null);
 
     if (videoIdToDelete) {
@@ -288,7 +337,8 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
     let isCompleted = false;
 
     try {
-      const method = captionLanguage === "roman_urdu" ? "transliterate" : "direct";
+      const method =
+        captionLanguage === "roman_urdu" ? "transliterate" : "direct";
 
       const createdJob = await apiFetch<CaptionJobResponse>(
         `/api/videos/${uploadedVideoId}/captions`,
@@ -301,7 +351,11 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
           signal,
         }
       );
-      setCaptionProgress(Math.max(0, Math.min(100, createdJob.progress)));
+
+      setCaptionProgress(
+        Math.max(0, Math.min(100, createdJob.progress))
+      );
+
       setCaptionStatusText(
         createdJob.status === "processing"
           ? `Transcribing audio (${createdJob.progress}%)...`
@@ -315,15 +369,22 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
         );
 
         if (status.status === "failed") {
-          throw new Error(status.error || "Failed to generate caption please try again");
+          throw new Error(
+            status.error || "Failed to generate caption please try again"
+          );
         }
+
         if (status.status === "cancelled") {
           setIsGeneratingCaptions(false);
           setCaptionStatusText("Caption generation cancelled.");
           break;
         }
 
-        const realProgress = Math.max(1, Math.min(99, status.progress));
+        const realProgress = Math.max(
+          1,
+          Math.min(99, status.progress)
+        );
+
         setCaptionProgress(realProgress);
 
         if (status.status === "completed") {
@@ -346,15 +407,22 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
         await new Promise((resolve) => setTimeout(resolve, 500));
         setShowCaptionsPopup(false);
         setIsGeneratingCaptions(false);
+
         router.push(
-          `/caption-edit?videoId=${encodeURIComponent(uploadedVideoId)}&speakingLanguage=${encodeURIComponent(speakingLanguage)}&captionLanguage=${encodeURIComponent(captionLanguage)}`
+          `/caption-edit?videoId=${encodeURIComponent(
+            uploadedVideoId
+          )}&speakingLanguage=${encodeURIComponent(
+            speakingLanguage
+          )}&captionLanguage=${encodeURIComponent(captionLanguage)}`
         );
       }
     } catch (err: unknown) {
       setIsGeneratingCaptions(false);
+
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
       }
+
       setError("Failed to generate caption please try again");
     }
   };
@@ -381,25 +449,44 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           className={`border border-dashed rounded-2xl p-16 flex flex-col items-center justify-center transition-all duration-300 cursor-pointer group focus:outline-none ${
-            isDragging ? "border-green-500 bg-neutral-900/80" : "border-neutral-700 bg-neutral-900/30 hover:bg-neutral-900/80 hover:border-green-500/50"
+            isDragging
+              ? "border-green-500 bg-neutral-900/80"
+              : "border-neutral-700 bg-neutral-900/30 hover:bg-neutral-900/80 hover:border-green-500/50"
           }`}
         >
-          <div className={`mb-4 transition-all duration-300 ${isDragging ? "text-green-500 scale-110" : "text-gray-500"}`}>
+          <div
+            className={`mb-4 transition-all duration-300 ${
+              isDragging ? "text-green-500 scale-110" : "text-gray-500"
+            }`}
+          >
             <svg className="w-12 h-12" fill="currentColor" viewBox="0 0 24 24">
               <path d="M4 4h16a2 2 0 012 2v12a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2zm0 2v12h16V6H4zm2 2h3v2H6V8zm0 4h3v2H6v-2zm0 4h3v2H6v-2zm5-8h7v2h-7V8zm0 4h7v2h-7v-2zm0 4h7v2h-7v-2z" />
             </svg>
           </div>
+
           <h3 className="text-xl font-semibold text-white mb-1">
-            {isValidating ? "Checking your video…" : isDragging ? "Drop to upload" : "Drop your video here"}
+            {isValidating
+              ? "Checking your video…"
+              : isDragging
+                ? "Drop to upload"
+                : "Drop your video here"}
           </h3>
-          <p className="text-gray-400 text-sm mb-4">or click to browse</p>
-          <p className="text-gray-500 text-xs">Supports {SUPPORTED_FORMATS_LABEL} · Up to {MAX_VIDEO_SIZE_LABEL}</p>
+
+          <p className="text-gray-400 text-sm mb-4">
+            or click to browse
+          </p>
+
+          <p className="text-gray-500 text-xs">
+            Supports {SUPPORTED_FORMATS_LABEL} · Up to {MAX_VIDEO_SIZE_LABEL}
+          </p>
         </div>
       )}
 
       {error && (
         <div className="mt-4 p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-center">
-          <p role="alert" className="text-sm font-medium text-red-400">{error}</p>
+          <p role="alert" className="text-sm font-medium text-red-400">
+            {error}
+          </p>
         </div>
       )}
 
@@ -409,10 +496,18 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
             <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-3xl flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center justify-between p-6 border-b border-neutral-900">
                 <div>
-                  <h2 className="text-2xl font-bold text-white">Prepare Your Media</h2>
-                  <p className="text-sm text-gray-400 mt-1">Select an action to perform on your uploaded video.</p>
+                  <h2 className="text-2xl font-bold text-white">
+                    Prepare Your Media
+                  </h2>
+                  <p className="text-sm text-gray-400 mt-1">
+                    Select an action to perform on your uploaded video.
+                  </p>
                 </div>
-                <button onClick={handleRemove} className="text-gray-400 hover:text-red-500 transition-colors p-2 rounded-lg hover:bg-neutral-900">
+
+                <button
+                  onClick={handleRemove}
+                  className="text-gray-400 hover:text-red-500 transition-colors p-2 rounded-lg hover:bg-neutral-900"
+                >
                   <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                   </svg>
@@ -420,36 +515,72 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
               </div>
 
               <div className="p-6 flex-1 overflow-hidden flex flex-col justify-center items-center bg-[#0a0a0a]">
-                {videoUrl && <video src={videoUrl} controls preload="metadata" className="max-h-[35vh] w-auto max-w-full rounded-xl border border-neutral-800 shadow-lg" />}
+                {videoUrl && (
+                  <video
+                    src={videoUrl}
+                    controls
+                    preload="metadata"
+                    className="max-h-[35vh] w-auto max-w-full rounded-xl border border-neutral-800 shadow-lg"
+                  />
+                )}
+
                 <div className="w-full mt-4 px-4 max-w-lg">
                   <div className="flex justify-between text-xs text-gray-400 mb-1">
-                    <span>{isUploading ? "Uploading ..." : "Upload Complete"}</span>
+                    <span>
+                      {isUploading ? "Uploading ..." : "Upload Complete"}
+                    </span>
                     <span>{uploadProgress}%</span>
                   </div>
+
                   <div className="w-full h-1.5 bg-neutral-800 rounded-full overflow-hidden">
-                    <div className="h-full bg-green-500 transition-all duration-300" style={{ width: `${uploadProgress}%` }} />
+                    <div
+                      className="h-full bg-green-500 transition-all duration-300"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
                   </div>
                 </div>
               </div>
 
               <div className="p-6 border-t border-neutral-900 bg-neutral-950 flex flex-col sm:flex-row gap-6">
-                <button onClick={() => setShowCaptionsPopup(true)} disabled={isUploading} className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:border-green-500/50 transition-all group disabled:opacity-50">
+                <button
+                  onClick={() => setShowCaptionsPopup(true)}
+                  disabled={isUploading}
+                  className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:border-green-500/50 transition-all group disabled:opacity-50"
+                >
                   <div className="w-12 h-12 rounded-full bg-green-500/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
-                    <svg className="w-6 h-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z" /></svg>
+                    <svg className="w-6 h-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z" />
+                    </svg>
                   </div>
+
                   <div className="text-center">
-                    <span className="block font-bold text-white group-hover:text-green-500 text-lg">Create Captions</span>
-                    <span className="text-xs text-gray-400 mt-1 block">Generate Urdu Captions</span>
+                    <span className="block font-bold text-white group-hover:text-green-500 text-lg">
+                      Create Captions
+                    </span>
+                    <span className="text-xs text-gray-400 mt-1 block">
+                      Generate Urdu Captions
+                    </span>
                   </div>
                 </button>
 
-                <button onClick={() => setShowAiEditPopup(true)} disabled={isUploading} className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:border-green-500/50 transition-all group disabled:opacity-50">
+                <button
+                  onClick={() => setShowAiEditPopup(true)}
+                  disabled={isUploading}
+                  className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:border-green-500/50 transition-all group disabled:opacity-50"
+                >
                   <div className="w-12 h-12 rounded-full bg-green-500/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
-                    <svg className="w-6 h-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" /></svg>
+                    <svg className="w-6 h-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a6 6 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A6 6 0 009 10.172V5L8 4z" />
+                    </svg>
                   </div>
+
                   <div className="text-center">
-                    <span className="block font-bold text-white group-hover:text-green-500 text-lg">AI Edit Video</span>
-                    <span className="text-xs text-gray-400 mt-1 block">AI-Powered Video Editing</span>
+                    <span className="block font-bold text-white group-hover:text-green-500 text-lg">
+                      AI Edit Video
+                    </span>
+                    <span className="text-xs text-gray-400 mt-1 block">
+                      AI-Powered Video Editing
+                    </span>
                   </div>
                 </button>
               </div>
@@ -460,71 +591,108 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
             <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-xl overflow-hidden flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center p-6 border-b border-neutral-900 relative">
                 {!isGeneratingCaptions && (
-                  <button onClick={() => setShowCaptionsPopup(false)} className="absolute left-6 p-2 text-gray-400 hover:text-white hover:bg-neutral-900 rounded-lg">
-                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                  <button
+                    onClick={() => setShowCaptionsPopup(false)}
+                    className="absolute left-6 p-2 text-gray-400 hover:text-white hover:bg-neutral-900 rounded-lg"
+                  >
+                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                    </svg>
                   </button>
                 )}
+
                 <div className="w-full text-center">
-                  <h2 className="text-xl font-bold text-white">Create Captions</h2>
-                  <p className="text-xs text-gray-400 mt-1">Powered by Whisper Medium Model</p>
+                  <h2 className="text-xl font-bold text-white">
+                    Create Captions
+                  </h2>
                 </div>
               </div>
 
               <div className="p-8 flex flex-col gap-6">
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-3">What is the speaking language?</label>
+                  <label className="block text-sm font-medium text-gray-300 mb-3">
+                    What is the speaking language?
+                  </label>
+
                   <div className="relative">
                     <select
                       disabled={isGeneratingCaptions}
                       value={speakingLanguage}
-                      onChange={(e) => setSpeakingLanguage(e.target.value as SpeakingLanguage)}
+                      onChange={(e) =>
+                        setSpeakingLanguage(e.target.value as SpeakingLanguage)
+                      }
                       className="w-full appearance-none bg-neutral-900 border border-neutral-800 text-white rounded-xl px-4 py-4 focus:outline-none focus:border-green-500 cursor-pointer disabled:opacity-50"
                     >
                       <option value="urdu">Urdu Only</option>
                       <option value="urdu_english_mix">Urdu + English mix</option>
                     </select>
+
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-5 text-gray-400">
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                      </svg>
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-3">Caption language</label>
+                  <label className="block text-sm font-medium text-gray-300 mb-3">
+                    Caption language
+                  </label>
+
                   <div className="relative">
                     <select
                       disabled={isGeneratingCaptions}
                       value={captionLanguage}
-                      onChange={(e) => setCaptionLanguage(e.target.value as CaptionLanguage)}
+                      onChange={(e) =>
+                        setCaptionLanguage(e.target.value as CaptionLanguage)
+                      }
                       className="w-full appearance-none bg-neutral-900 border border-neutral-800 text-white rounded-xl px-4 py-4 focus:outline-none focus:border-green-500 cursor-pointer disabled:opacity-50"
                     >
                       <option value="urdu">Urdu</option>
                       <option value="roman_urdu">Roman Urdu</option>
                     </select>
+
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-5 text-gray-400">
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                      </svg>
                     </div>
                   </div>
                 </div>
 
+                {/* Updated Caption Generation Loader */}
                 {isGeneratingCaptions && (
-                  <div className="bg-neutral-900/90 border border-neutral-800 p-5 rounded-xl space-y-3">
-                    <div className="flex justify-between items-center text-sm text-gray-300 font-medium">
-                      <span>{captionStatusText}</span>
-                      <div className="flex items-center gap-3">
-                        <span className="text-xs text-gray-400 bg-neutral-800 px-2 py-1 rounded">
-                          Time: {formatTime(elapsedSeconds)}
-                        </span>
-                        <span className="text-green-400 font-mono font-bold">
-                          {Math.floor(captionProgress)}%
-                        </span>
-                      </div>
-                    </div>
-                    <div className="w-full h-2.5 bg-neutral-800 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-green-500 transition-all duration-200 ease-out"
-                        style={{ width: `${captionProgress}%` }}
-                      />
+                  <div className="bg-neutral-900/90 border border-neutral-800 p-5 rounded-xl">
+                    <div className="flex items-center justify-center gap-3">
+                      <svg
+                        className="animate-spin h-5 w-5 text-green-500"
+                        xmlns="http://www.w3.org/2000/svg"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                      >
+                        <circle
+                          className="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                        />
+                        <path
+                          className="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                        />
+                      </svg>
+
+                      <span className="text-sm font-medium text-gray-200">
+                        Generating captions...
+                      </span>
+
+                      <span className="text-xs text-gray-400 bg-neutral-800 px-2 py-1 rounded">
+                        Time: {formatTime(elapsedSeconds)}
+                      </span>
                     </div>
                   </div>
                 )}
@@ -532,11 +700,16 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
 
               <div className="p-6 border-t border-neutral-900 bg-neutral-950 flex gap-4 justify-end">
                 <button
-                  onClick={isGeneratingCaptions ? handleCancelCaptionGeneration : handleRemove}
+                  onClick={
+                    isGeneratingCaptions
+                      ? handleCancelCaptionGeneration
+                      : handleRemove
+                  }
                   className="px-6 py-2.5 text-gray-300 bg-neutral-900 border border-neutral-800 rounded-lg hover:bg-neutral-800 hover:text-white transition-all"
                 >
                   {isGeneratingCaptions ? "Cancel " : "Cancel"}
                 </button>
+
                 <button
                   onClick={startCaptionGeneration}
                   disabled={isUploading || isGeneratingCaptions}
@@ -544,9 +717,25 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
                 >
                   {isGeneratingCaptions ? (
                     <>
-                      <svg className="animate-spin h-4 w-4 text-black" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                      <svg
+                        className="animate-spin h-4 w-4 text-black"
+                        xmlns="http://www.w3.org/2000/svg"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                      >
+                        <circle
+                          className="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                        />
+                        <path
+                          className="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                        />
                       </svg>
                       Generating...
                     </>
@@ -561,36 +750,107 @@ export default function VideoUploader({ onFileChange, onUploadSuccess }: VideoUp
           {showAiEditPopup && (
             <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-4xl overflow-hidden flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center p-6 border-b border-neutral-900 relative">
-                <button onClick={() => setShowAiEditPopup(false)} className="absolute left-6 p-2 text-gray-400 hover:text-white hover:bg-neutral-900 rounded-lg">
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                <button
+                  onClick={() => setShowAiEditPopup(false)}
+                  className="absolute left-6 p-2 text-gray-400 hover:text-white hover:bg-neutral-900 rounded-lg"
+                >
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                  </svg>
                 </button>
+
                 <div className="w-full text-center">
-                  <h2 className="text-xl font-bold text-white">AI Edit Video</h2>
-                  <p className="text-xs text-gray-400 mt-1">Select the automated operations you want to apply</p>
+                  <h2 className="text-xl font-bold text-white">
+                    AI Edit Video
+                  </h2>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Select the automated operations you want to apply
+                  </p>
                 </div>
               </div>
 
               <div className="p-8">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {aiFeatures.map((feature) => (
-                    <label key={feature.key} className={`relative flex items-center p-4 rounded-xl border cursor-pointer group ${editOptions[feature.key] ? "bg-green-500/10 border-green-500/50" : "bg-neutral-900 border-neutral-800"}`}>
+                    <label
+                      key={feature.key}
+                      className={`relative flex items-center p-4 rounded-xl border cursor-pointer group ${
+                        editOptions[feature.key]
+                          ? "bg-green-500/10 border-green-500/50"
+                          : "bg-neutral-900 border-neutral-800"
+                      }`}
+                    >
                       <div className="flex-shrink-0 mr-4">
-                        <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${editOptions[feature.key] ? "bg-green-500 border-green-500" : "border-neutral-600 bg-neutral-950"}`}>
-                          <svg className={`w-3.5 h-3.5 text-black ${editOptions[feature.key] ? "opacity-100" : "opacity-0"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>
+                        <div
+                          className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${
+                            editOptions[feature.key]
+                              ? "bg-green-500 border-green-500"
+                              : "border-neutral-600 bg-neutral-950"
+                          }`}
+                        >
+                          <svg
+                            className={`w-3.5 h-3.5 text-black ${
+                              editOptions[feature.key]
+                                ? "opacity-100"
+                                : "opacity-0"
+                            }`}
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={3}
+                              d="M5 13l4 4L19 7"
+                            />
+                          </svg>
                         </div>
                       </div>
+
                       <div className="flex-1">
-                        <span className={`font-semibold ${editOptions[feature.key] ? "text-green-400" : "text-gray-200"}`}>{feature.label}</span>
+                        <span
+                          className={`font-semibold ${
+                            editOptions[feature.key]
+                              ? "text-green-400"
+                              : "text-gray-200"
+                          }`}
+                        >
+                          {feature.label}
+                        </span>
                       </div>
-                      <input type="checkbox" checked={editOptions[feature.key]} onChange={() => setEditOptions((prev) => ({ ...prev, [feature.key]: !prev[feature.key] }))} className="hidden" />
+
+                      <input
+                        type="checkbox"
+                        checked={editOptions[feature.key]}
+                        onChange={() =>
+                          setEditOptions((prev) => ({
+                            ...prev,
+                            [feature.key]: !prev[feature.key],
+                          }))
+                        }
+                        className="hidden"
+                      />
                     </label>
                   ))}
                 </div>
               </div>
 
               <div className="p-6 border-t border-neutral-900 bg-neutral-950 flex gap-4 justify-end">
-                <button onClick={handleRemove} className="px-6 py-2.5 text-gray-300 bg-neutral-900 border border-neutral-800 rounded-lg hover:bg-neutral-800 hover:text-white">Cancel</button>
-                <button onClick={() => router.push("/ai-edit")} disabled={isUploading} className="px-8 py-2.5 bg-green-500 text-black font-semibold rounded-lg hover:bg-green-400 disabled:opacity-50">Continue</button>
+                <button
+                  onClick={handleRemove}
+                  className="px-6 py-2.5 text-gray-300 bg-neutral-900 border border-neutral-800 rounded-lg hover:bg-neutral-800 hover:text-white"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  onClick={() => router.push("/ai-edit")}
+                  disabled={isUploading}
+                  className="px-8 py-2.5 bg-green-500 text-black font-semibold rounded-lg hover:bg-green-400 disabled:opacity-50"
+                >
+                  Continue
+                </button>
               </div>
             </div>
           )}

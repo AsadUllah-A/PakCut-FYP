@@ -154,6 +154,8 @@ const formatTime = (timeInSeconds: number) => {
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 };
 
+const MIN_CAPTION_DURATION = 0.1;
+
 function CaptionEditorContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -212,7 +214,6 @@ function CaptionEditorContent() {
   const [selectedFontId, setSelectedFontId] = useState<string | null>(null);
   const [fontWeight, setFontWeight] = useState(700);
   const [textSize, setTextSize] = useState(38);
-  const [fittedFontSize, setFittedFontSize] = useState(38);
   const [letterSpacing, setLetterSpacing] = useState(0);
   const [lineHeight, setLineHeight] = useState(1.1);
   const [textAlign, setTextAlign] = useState<"left" | "center" | "right">("center");
@@ -557,6 +558,31 @@ function CaptionEditorContent() {
     setCaptions((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
   };
 
+  const handleCaptionStartChange = (id: string, value: number) => {
+    const caption = captions.find((item) => item.id === id);
+    if (!caption || !Number.isFinite(value)) return;
+    const earliestWordStart =
+      caption.words.length > 0
+        ? Math.min(...caption.words.map((word) => word.start))
+        : caption.end - MIN_CAPTION_DURATION;
+    const start = Math.max(
+      0,
+      Math.min(value, caption.end - MIN_CAPTION_DURATION, earliestWordStart)
+    );
+    handleUpdateCaption(id, { start });
+  };
+
+  const handleCaptionEndChange = (id: string, value: number) => {
+    const caption = captions.find((item) => item.id === id);
+    if (!caption || !Number.isFinite(value)) return;
+    const latestWordEnd =
+      caption.words.length > 0
+        ? Math.max(...caption.words.map((word) => word.end))
+        : caption.start + MIN_CAPTION_DURATION;
+    const end = Math.max(value, caption.start + MIN_CAPTION_DURATION, latestWordEnd);
+    handleUpdateCaption(id, { end });
+  };
+
   const handleDeleteCaption = (id: string) => {
     setCaptions((prev) => prev.filter((c) => c.id !== id));
     if (selectedCaptionId === id) setSelectedCaptionId(null);
@@ -704,6 +730,7 @@ function CaptionEditorContent() {
   const handleCustomFontSelect = useCallback((font: FontAsset | null) => {
     setSelectedFont(font);
     setSelectedFontId(font?.id ?? null);
+    if (font) setFontFamily(font.family_name);
   }, []);
 
   const handleExport = async () => {
@@ -793,7 +820,7 @@ function CaptionEditorContent() {
   };
 
   const applyTemplateStyle = (style: Partial<TemplateStyle>) => {
-    if (style.fontFamily) setFontFamily(style.fontFamily);
+    if (style.fontFamily && !selectedFont) setFontFamily(style.fontFamily);
     if (style.fontWeight) setFontWeight(style.fontWeight);
     if (style.textSize) setTextSize(style.textSize);
     if (style.letterSpacing !== undefined) setLetterSpacing(style.letterSpacing);
@@ -820,41 +847,17 @@ function CaptionEditorContent() {
 
   const effectiveFontFamily = selectedFont?.family_name || fontFamily;
 
-  useEffect(() => {
-    const box = groupOverlayRef.current;
-    if (!box || !videoFrame || !activeCaption) return;
-
-    const hasCustomWordSizes = activeCaption.words.some((w) => w.style?.textSize !== undefined);
-    if (hasCustomWordSizes) {
-      setFittedFontSize(textSize);
-      return;
-    }
-
-    const measured = box.getBoundingClientRect();
-    const fitRatio = Math.min(1, videoFrame.width / measured.width, videoFrame.height / measured.height);
-    const nextSize = Math.max(12, Math.floor(textSize * fitRatio));
-    if (Math.abs(nextSize - fittedFontSize) > 0.5) {
-      setFittedFontSize(nextSize);
-    }
-  }, [
-    activeCaption,
-    currentDisplayState,
-    fittedFontSize,
-    fontFamily,
-    fontWeight,
-    letterSpacing,
-    lineHeight,
-    textCase,
-    textSize,
-    videoFrame,
-    wordsPerPage,
-  ]);
-
   const groupDisplayPosition = activeCaption?.position ?? captionPosition;
+  const captionAnchorTransform =
+    textAlign === "left"
+      ? "translate(0, -50%)"
+      : textAlign === "right"
+        ? "translate(-100%, -50%)"
+        : "translate(-50%, -50%)";
 
   const previewFontSize = videoFrame
-    ? fittedFontSize * (videoFrame.height / 1080)
-    : fittedFontSize;
+    ? textSize * (videoFrame.height / 1080)
+    : textSize;
   const previewLetterSpacing = videoFrame
     ? letterSpacing * (videoFrame.height / 1080)
     : letterSpacing;
@@ -1110,9 +1113,9 @@ function CaptionEditorContent() {
                 style={{
                   left: `${videoFrame.left - (previewContainerRef.current?.getBoundingClientRect().left || 0) + (groupDisplayPosition.x / 100) * videoFrame.width}px`,
                   top: `${videoFrame.top - (previewContainerRef.current?.getBoundingClientRect().top || 0) + (groupDisplayPosition.y / 100) * videoFrame.height}px`,
-                  transform: "translate(-50%, -50%)",
                   maxWidth: `${videoFrame.width}px`,
                   boxSizing: "border-box",
+                  transform: captionAnchorTransform,
                   direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
                 }}
                 onMouseDown={(event) => {
@@ -1123,7 +1126,7 @@ function CaptionEditorContent() {
                   <div
                     key={`${currentDisplayState.captionId}-${currentDisplayState.chunkIndex}-${activeTransition}`}
                     dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
-                    className={`transition-all drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 w-full text-center ${
+                    className={`transition-all drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 text-center ${
                       TRANSITION_CONFIGS[activeTransition as TransitionType]?.cssClass || ""
                     }`}
                     style={{
@@ -1217,7 +1220,7 @@ function CaptionEditorContent() {
                   style={{
                     left: `${videoFrame.left - (previewContainerRef.current?.getBoundingClientRect().left || 0) + (wItem.position.x / 100) * videoFrame.width}px`,
                     top: `${videoFrame.top - (previewContainerRef.current?.getBoundingClientRect().top || 0) + (wItem.position.y / 100) * videoFrame.height}px`,
-                    transform: "translate(-50%, -50%)",
+                    transform: captionAnchorTransform,
                     fontFamily: wFontFamily,
                     fontWeight: wFontWeight,
                     fontSize: `${wTextSize}px`,
@@ -1542,7 +1545,9 @@ function CaptionEditorContent() {
                     type="number"
                     step="0.1"
                     value={captions.find((c) => c.id === selectedCaptionId)?.start.toFixed(1) || 0}
-                    onChange={(e) => handleUpdateCaption(selectedCaptionId, { start: Number(e.target.value) })}
+                    onChange={(e) =>
+                      handleCaptionStartChange(selectedCaptionId, Number(e.target.value))
+                    }
                     className="w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
                   />
                 </div>
@@ -1553,12 +1558,7 @@ function CaptionEditorContent() {
                     step="0.1"
                     value={captions.find((c) => c.id === selectedCaptionId)?.end || 0}
                     onChange={(e) =>
-                      handleUpdateCaption(selectedCaptionId, {
-                        end: Math.max(
-                          captions.find((c) => c.id === selectedCaptionId)?.start || 0,
-                          Number(e.target.value)
-                        ),
-                      })
+                      handleCaptionEndChange(selectedCaptionId, Number(e.target.value))
                     }
                     className="w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
                   />
