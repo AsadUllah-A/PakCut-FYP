@@ -8,7 +8,7 @@ export default function Footer() {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
           
           <div className="col-span-1 md:col-span-2">
-            {/* Footer Logo Image with Text Back */}
+    
             <Link href="/" className="flex items-center gap-3 mb-6 text-3xl font-bold tracking-tight w-fit">
                <img src="/logo.png" alt="PakCut Logo" className="h-10 md:h-12 w-auto" />
                <span>Pak<span className="text-green-500">Cut</span></span>

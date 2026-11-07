@@ -9,7 +9,7 @@ export default function Navbar() {
   return (
     <nav className="fixed w-full z-50 bg-black/80 backdrop-blur-md border-b border-neutral-900">
       <div className="container mx-auto px-6 py-4 flex justify-between items-center">
-        {/* Logo Image with Text */}
+       
         <Link href="/" className="flex items-center gap-2 text-2xl font-bold tracking-tighter">
           <img src="/logo.png" alt="PakCut Logo" className="h-8 md:h-10 w-auto" />
           <span>Pak<span className="text-green-500">Cut</span></span>
