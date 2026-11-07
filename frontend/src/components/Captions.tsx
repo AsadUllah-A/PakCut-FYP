@@ -2,12 +2,7 @@
 import { useRef, useEffect, useState } from "react";
 
 export default function Captions() {
-  
-  // ==========================================
-  // INSTRUCTION: Yahan apko video ka naam dalna hai. 
-  // Agar video nahi hai, to isko empty ("") rakhein.
-  // Example: const VIDEO_PATH = "/home-video.mp4"; 
-  // ==========================================
+
   const VIDEO_PATH = "/caption-home-video.mp4"; 
   
   const videoRef = useRef<HTMLVideoElement>(null);
