@@ -8,7 +8,7 @@ export default function Captions() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isMuted, setIsMuted] = useState(true);
 
-  // Auto-play logic when video comes into view
+  // Autoplay logic when video comes into view
   useEffect(() => {
     if (!VIDEO_PATH) return;
 
