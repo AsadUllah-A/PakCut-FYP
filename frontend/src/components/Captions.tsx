@@ -35,7 +35,7 @@ export default function Captions() {
   }, [VIDEO_PATH]);
 
   return (
-    // Gap kam karne ke liye 'py-24' ki jagah 'pt-24 pb-8' kar diya hai
+    
     <section className="pt-24 pb-8 bg-black text-white border-t border-neutral-900" id="captions">
       <div className="container mx-auto px-6">
         <div className="text-center max-w-3xl mx-auto mb-16">
