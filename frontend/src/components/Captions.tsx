@@ -84,7 +84,7 @@ export default function Captions() {
               </button>
             </div>
           ) : (
-            // Jab video na ho to khali div show hoga
+            
             <div className="w-full min-h-[50px] bg-transparent"></div>
           )}
         </div>
