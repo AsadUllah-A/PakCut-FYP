@@ -7,6 +7,9 @@ Values below are names only. Never copy real `.env` values into documentation or
 | `SUPABASE_URL` | Backend | Yes | No | Supabase project URL, `https://<project>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Backend | Yes | Yes | Server-only Supabase service key, `<service-role-key>` |
 | `CORS_ORIGINS` | Backend | Optional | No | Comma-separated origins, `http://localhost:3000` |
+| `DEEPGRAM_API_KEY` | Backend/worker | Yes for captions | Yes | Deepgram API key, `<deepgram-api-key>` |
+| `DEEPGRAM_MODEL` | Backend/worker | Optional | No | Deepgram model, `nova-3` |
+| `DEEPGRAM_TIMEOUT_SECONDS` | Backend/worker | Optional | No | Deepgram request timeout, `120` |
 | `CAPTION_MODEL_NAME` | Backend/worker | Optional | No | Model identifier/path, `medium` |
 | `CAPTION_DEVICE` | Backend/worker | Optional | No | Inference device, `cpu` |
 | `CAPTION_COMPUTE_TYPE` | Backend/worker | Optional | No | faster-whisper compute type, `int8` |
@@ -19,7 +22,7 @@ Values below are names only. Never copy real `.env` values into documentation or
 | `CAPTION_MAX_ATTEMPTS` | Backend/worker | Optional | No | Retry cap, `3` |
 | `CAPTION_RETRY_DELAY_SECONDS` | Worker | Optional | No | Retry delay, `30` |
 | `CAPTION_WORKER_POLL_SECONDS` | Worker | Optional | No | Poll interval, `5` |
-| `CAPTION_WORKER_LEASE_SECONDS` | Worker | Optional | No | Claim lease, `2100` |
+| `CAPTION_WORKER_LEASE_SECONDS` | Worker | Optional | No | Claim lease and liveness window, `60` |
 | `FFMPEG_BINARY` | Backend/worker | Optional | No | FFmpeg executable, `ffmpeg` |
 | `FFPROBE_BINARY` | Backend/worker | Optional | No | FFprobe executable, `ffprobe` |
 | `CLOUDFLARE_R2_ACCOUNT_ID` | Backend | Yes for storage | No | R2 account identifier, `<account-id>` |

@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from app.schemas.video import CaptionExportStyle, ExportCaptionSegment, ExportCaptionWord
 from app.services.video_export_service import (
     VideoExportError,
+    _font_name,
     _render_style,
     build_ass,
     render_captioned_video,
@@ -16,6 +17,31 @@ from app.services.video_export_service import (
 
 
 class VideoExportServiceTests(unittest.TestCase):
+    def test_google_font_families_are_written_to_ass_by_family_name(self):
+        for family in (
+            "Roboto",
+            "Merriweather",
+            "Dancing Script",
+            "Abril Fatface",
+            "Anton",
+        ):
+            with self.subTest(family=family):
+                self.assertEqual(_font_name(family, 700), family)
+                ass = build_ass(
+                    [
+                        ExportCaptionSegment(
+                            start=0,
+                            end=1,
+                            text="Sample",
+                            words=[ExportCaptionWord(word="Sample", start=0, end=1)],
+                        )
+                    ],
+                    CaptionExportStyle(font_family=family),
+                    1920,
+                    1080,
+                )
+                self.assertIn(f"\\fn{family}", ass)
+
     def test_rtl_caption_uses_packaged_noto_sans_arabic_without_changing_english(self):
         english = CaptionExportStyle()
         urdu = _render_style(english, "میرا نام ہے")

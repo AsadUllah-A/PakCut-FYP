@@ -1844,7 +1844,7 @@ export default function TemplatesTab({
         </div>
 
         {/* Category filters */}
-        <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1">
+        <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
           {categories.map((item) => (
             <button
               type="button"

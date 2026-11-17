@@ -73,6 +73,10 @@ export async function apiFetch<T>(
 
       if (typeof errorBody?.detail === "string") {
         message = errorBody.detail;
+      } else if (typeof errorBody?.error === "string") {
+        message = errorBody.error;
+      } else if (typeof errorBody?.message === "string") {
+        message = errorBody.message;
       }
     } catch {
       // Keep the default error message when the response is not JSON.

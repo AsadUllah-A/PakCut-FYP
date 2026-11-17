@@ -125,6 +125,18 @@ async def get_caption_status(
     job = repository.latest(video_id, str(current_user.id))
     if not job:
         raise HTTPException(status_code=404, detail="No caption job exists for this video.")
+    if job["status"] == "processing":
+        expired_job = repository.fail_if_lease_expired(
+            job["id"], get_settings().caption_worker_lease_seconds
+        )
+        if expired_job:
+            job = expired_job
+            logger.warning(
+                "Caption job marked failed after worker lease expiry "
+                "job_id=%s video_id=%s",
+                job["id"],
+                video_id,
+            )
     logger.info(
         "Caption job status read job_id=%s video_id=%s status=%s progress=%s",
         job["id"],

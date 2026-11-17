@@ -1,6 +1,7 @@
 from functools import lru_cache
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict  # type: ignore[import-not-found]
 
 
 class Settings(BaseSettings):
@@ -10,8 +11,8 @@ class Settings(BaseSettings):
     
     # Deepgram Configuration
     deepgram_api_key: str = ""
-    deepgram_model: str = "nova-3-general"
-    deepgram_timeout_seconds: float = 120.0
+    deepgram_model: str = "nova-3"
+    deepgram_timeout_seconds: float = Field(default=120.0, gt=0)
 
     # Legacy Caption Settings (Maintained for DB constraint and schema compatibility)
     caption_model_name: str = "nova-3-general"
@@ -27,7 +28,8 @@ class Settings(BaseSettings):
     caption_max_attempts: int = 3
     caption_retry_delay_seconds: int = 30
     caption_worker_poll_seconds: int = 5
-    caption_worker_lease_seconds: int = 2100
+    # Keep worker liveness detection bounded; the heartbeat renews this lease.
+    caption_worker_lease_seconds: int = 60
     ffmpeg_binary: str = "ffmpeg"
     ffprobe_binary: str = "ffprobe"
 

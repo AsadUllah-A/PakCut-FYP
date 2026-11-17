@@ -12,14 +12,40 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 
-from dotenv import load_dotenv
-
 from app.core.config import get_settings
 from app.core.caption_options import CaptionLanguage, SpeakingLanguage
 
 logger = logging.getLogger(__name__)
 
-load_dotenv()
+
+def _load_dotenv() -> None:
+    """Load basic .env assignments without requiring python-dotenv."""
+    env_file = Path.cwd() / ".env"
+    if not env_file.is_file():
+        return
+
+    try:
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        logger.debug("Unable to read %s", env_file, exc_info=True)
+        return
+
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, separator, value = line.partition("=")
+        if not separator or not key.strip():
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        os.environ.setdefault(key.strip(), value)
+
+
+_load_dotenv()
 
 MAX_GROQ_WORDS_PER_REQUEST = 80
 MIN_GROQ_SPLIT_WORDS = 20
@@ -135,7 +161,6 @@ Input: 0 he | 1 is | 2 ill | 3 since | 4 monday
 Groups: he[0-0] is[1-1] ill[2-2] since[3-3] monday[4-4]
 """
 
-
 class CaptionProcessingError(RuntimeError):
     """A safe, client-facing caption processing failure."""
 
@@ -156,6 +181,7 @@ def _deepgram_transcribe_file(
     client: Any,
     audio_data: bytes,
     model: str,
+    language: str,
 ) -> Any:
     """Call the installed Deepgram SDK without assuming one client generation."""
     listen = client.listen
@@ -165,7 +191,7 @@ def _deepgram_transcribe_file(
         return media.transcribe_file(
             request=audio_data,
             model=model,
-            language="ur",
+            language=language,
             smart_format=True,
             punctuate=True,
             utterances=True,
@@ -177,7 +203,7 @@ def _deepgram_transcribe_file(
             source={"buffer": audio_data},
             options={
                 "model": model,
-                "language": "ur",
+                "language": language,
                 "smart_format": True,
                 "punctuate": True,
                 "utterances": True,
@@ -308,7 +334,11 @@ def _get_groq_client() -> Any:
         )
 
     try:
-        import groq
+        # Load the optional SDK dynamically so static analysis does not require
+        # it to be installed in environments that do not use Roman Urdu.
+        import importlib
+
+        groq = importlib.import_module("groq")
     except ImportError as exc:
         raise CaptionProcessingError(
             "Groq SDK is not installed; Roman Urdu conversion is unavailable."
@@ -566,6 +596,51 @@ class RawSegment:
     source_text: str | None = None
 
 
+@dataclass(frozen=True)
+class DeepgramConfiguration:
+    model: str
+    language: str
+    code_switching_supported: bool
+
+
+def select_deepgram_configuration(
+    speaking_language: SpeakingLanguage | str,
+    configured_model: str | None,
+) -> DeepgramConfiguration:
+    """Resolve the supported Deepgram request for a frontend language choice."""
+    try:
+        selected_language = SpeakingLanguage(speaking_language)
+    except ValueError as exc:
+        raise CaptionProcessingError(
+            f"Unsupported speaking language: {speaking_language}"
+        ) from exc
+
+    model = (configured_model or "nova-3").strip()
+    if model not in {"nova-3", "nova-3-general"}:
+        logger.warning(
+            "Configured Deepgram model=%s is not used for Urdu; selecting "
+            "official Nova-3 model instead",
+            model,
+        )
+        model = "nova-3"
+
+    if selected_language is SpeakingLanguage.URDU:
+        return DeepgramConfiguration(
+            model=model,
+            language="ur",
+            code_switching_supported=False,
+        )
+
+    # Deepgram documents Urdu on Nova-3 as monolingual. Its multilingual
+    # code-switching language set does not include Urdu, so language=multi
+    # would not be an officially supported Urdu-English configuration.
+    return DeepgramConfiguration(
+        model=model,
+        language="ur",
+        code_switching_supported=False,
+    )
+
+
 class Transcriber(Protocol):
     def transcribe(
         self,
@@ -586,14 +661,25 @@ class DeepgramTranscriber:
         self,
         api_key: str | None = None,
         model: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> None:
         settings = get_settings()
         self.api_key = api_key or settings.deepgram_api_key
-        self.model = model or settings.deepgram_model or "nova-3-general"
+        self.model = model or settings.deepgram_model or "nova-3"
 
         if not self.api_key:
             raise CaptionProcessingError(
                 "Deepgram API key is missing. Set DEEPGRAM_API_KEY in environment variables."
+            )
+
+        self.timeout_seconds = (
+            timeout_seconds
+            if timeout_seconds is not None
+            else settings.deepgram_timeout_seconds
+        )
+        if self.timeout_seconds <= 0 or not math.isfinite(self.timeout_seconds):
+            raise CaptionProcessingError(
+                "Deepgram timeout must be a finite value greater than zero seconds."
             )
 
     def transcribe(
@@ -616,7 +702,7 @@ class DeepgramTranscriber:
             raise CaptionProcessingError("Invalid or empty audio file for Deepgram transcription")
 
         try:
-            from deepgram import DeepgramClient
+            from deepgram import DeepgramClient  # type: ignore[reportMissingImports]
         except ImportError as exc:
             logger.exception("deepgram-sdk is not installed")
             raise CaptionProcessingError(
@@ -624,7 +710,10 @@ class DeepgramTranscriber:
             ) from exc
 
         try:
-            client = DeepgramClient(api_key=self.api_key)
+            client = DeepgramClient(
+                api_key=self.api_key,
+                timeout=self.timeout_seconds,
+            )
 
             with open(audio_path, "rb") as audio_file:
                 buffer_data = audio_file.read()
@@ -632,49 +721,50 @@ class DeepgramTranscriber:
             if check_cancelled and check_cancelled():
                 raise CaptionCancelledError("Job cancelled before sending to Deepgram")
 
-            logger.info(
-                "Sending audio to Deepgram API model=%s speaking_language=%s bytes=%d",
+            configuration = select_deepgram_configuration(
+                selected_language,
                 self.model,
+            )
+            logger.info(
+                "Sending audio to Deepgram API model=%s language=%s "
+                "speaking_language=%s code_switching_supported=%s bytes=%d",
+                configuration.model,
+                configuration.language,
                 selected_language.value,
+                configuration.code_switching_supported,
                 len(buffer_data),
             )
             if selected_language is SpeakingLanguage.URDU_ENGLISH_MIX:
                 logger.warning(
-                    "Deepgram has no provider-specific urdu_english_mix language "
-                    "code in this integration; using Urdu recognition and preserving "
-                    "English tokens when returned by the provider"
+                    "Deepgram does not document Urdu in its multilingual "
+                    "code-switching language set; using supported Urdu "
+                    "recognition and preserving returned English tokens"
                 )
 
-            models_to_try = [self.model, "nova-3-general", "general", "nova-3"]
-            models_to_try = list(dict.fromkeys(models_to_try))
-
-            response = None
-            last_exception = None
-
-            for m in models_to_try:
-                try:
-                    response = _deepgram_transcribe_file(client, buffer_data, m)
-                    break
-                except Exception as model_exc:
-                    last_exception = model_exc
-                    err_msg = str(model_exc)
-                    if "No such model/language/tier combination" in err_msg or "400" in err_msg:
-                        logger.warning(
-                            "Model '%s' not supported for Urdu. Retrying with alternative model...",
-                            m,
-                        )
-                        continue
-                    raise
-
-            if response is None and last_exception is not None:
-                raise last_exception
+            response = _deepgram_transcribe_file(
+                client,
+                buffer_data,
+                configuration.model,
+                configuration.language,
+            )
 
         except CaptionCancelledError:
             raise
         except Exception as exc:
             logger.exception("Deepgram API request failed")
+            error_text = str(exc)
+            if (
+                "INSUFFICIENT_PERMISSIONS" in error_text
+                or "403" in error_text
+                or "Project does not have access to the requested model" in error_text
+            ):
+                raise CaptionProcessingError(
+                    "Deepgram project is not authorized to use the configured "
+                    "Nova-3 model. Enable Nova-3 for this project or use a key "
+                    "from a project with Nova-3 access; the request was not retried."
+                ) from exc
             raise CaptionProcessingError(
-                f"Deepgram transcription request failed: {str(exc)}"
+                f"Deepgram transcription request failed: {error_text}"
             ) from exc
 
         if check_cancelled and check_cancelled():
@@ -707,7 +797,6 @@ class DeepgramTranscriber:
                 return []
 
             segments_to_process: list[tuple[float, float, str, tuple[CaptionWord, ...]]] = []
-
             if utterances:
                 for utt in utterances:
                     utt_text = str(getattr(utt, "transcript", "")).strip()
@@ -726,6 +815,12 @@ class DeepgramTranscriber:
                     seg_start = word_objs[0].start
                     seg_end = word_objs[-1].end
                     segments_to_process.append((seg_start, seg_end, full_text, tuple(word_objs)))
+
+            logger.info(
+                "Deepgram utterance statistics: utterances=%d total_words=%d",
+                len(segments_to_process),
+                sum(len(item[3]) for item in segments_to_process),
+            )
 
             for seg_start, seg_end, raw_text, words in segments_to_process:
                 if check_cancelled and check_cancelled():

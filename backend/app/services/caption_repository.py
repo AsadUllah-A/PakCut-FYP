@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 
@@ -45,6 +45,45 @@ class CaptionJobRepository:
             .execute()
         )
         return response.data[0]["status"] if response.data else None
+
+    def fail_if_lease_expired(
+        self, job_id: str, stale_after_seconds: int | None = None
+    ) -> dict[str, Any] | None:
+        """Atomically terminalize a processing job with no live worker heartbeat."""
+        now = datetime.now(timezone.utc)
+        values = {
+            "status": "failed",
+            "error_message": "worker_lease_expired",
+            "lease_expires_at": None,
+            "completed_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+        }
+        response = (
+            self.client.table("caption_jobs")
+            .update(values)
+            .eq("id", job_id)
+            .eq("status", "processing")
+            .lt("lease_expires_at", now.isoformat())
+            .select("*")
+            .execute()
+        )
+        if response.data:
+            return response.data[0]
+
+        if stale_after_seconds is None:
+            return None
+
+        stale_before = (now - timedelta(seconds=stale_after_seconds)).isoformat()
+        response = (
+            self.client.table("caption_jobs")
+            .update(values)
+            .eq("id", job_id)
+            .eq("status", "processing")
+            .lt("updated_at", stale_before)
+            .select("*")
+            .execute()
+        )
+        return response.data[0] if response.data else None
 
     def cancel_job(self, job_id: str, user_id: str) -> dict[str, Any] | None:
         response = (

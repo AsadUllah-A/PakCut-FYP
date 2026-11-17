@@ -16,8 +16,14 @@ import {
   VIDEO_INPUT_ACCEPT,
   validateVideoFile,
 } from "@/lib/video_upload";
-import { apiFetch } from "@/lib/api/client";
-import { uploadVideoWorkflow, deleteVideoWorkflow } from "@/lib/api/videos";
+import { apiFetch, ApiError } from "@/lib/api/client";
+import {
+  deleteVideoWorkflow,
+  uploadVideoWorkflow,
+  type VideoUploadSession,
+  type UploadFailurePhase,
+  VideoUploadError,
+} from "@/lib/api/videos";
 
 type VideoUploaderProps = {
   onFileChange?: (file: File | null) => void;
@@ -29,6 +35,19 @@ type CaptionJobResponse = {
   progress: number;
   error: string | null;
 };
+
+type CaptionError = {
+  message: string;
+  canRetry: boolean;
+};
+
+type UploadStatus =
+  | "idle"
+  | "initializing"
+  | "uploading"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 const SPEAKING_LANGUAGES = ["urdu", "urdu_english_mix"] as const;
 const CAPTION_LANGUAGES = ["urdu", "roman_urdu"] as const;
@@ -43,6 +62,7 @@ export default function VideoUploader({
   const inputRef = useRef<HTMLInputElement>(null);
   const latestRequest = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const uploadSessionRef = useRef<VideoUploadSession | null>(null);
   const captionPollAbortRef = useRef<AbortController | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
@@ -53,8 +73,10 @@ export default function VideoUploader({
 
   // Upload States
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadedVideoId, setUploadedVideoId] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Popup States
   const [showMainPopup, setShowMainPopup] = useState(false);
@@ -66,6 +88,7 @@ export default function VideoUploader({
   const [captionProgress, setCaptionProgress] = useState(1);
   const [captionStatusText, setCaptionStatusText] = useState("");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [captionError, setCaptionError] = useState<CaptionError | null>(null);
 
   // Selected Captions Language
   const [speakingLanguage, setSpeakingLanguage] =
@@ -147,8 +170,97 @@ export default function VideoUploader({
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
+  const getUploadErrorMessage = (
+    error: unknown,
+    phase: UploadFailurePhase | undefined,
+  ) => {
+    if (error instanceof VideoUploadError) {
+      return error.message;
+    }
+
+    if (phase === "initialization") {
+      return "Unable to connect to the server. Your video has not been uploaded. Please try again.";
+    }
+
+    if (phase === "storage") {
+      return "Unable to upload your video to storage. Please check your connection and try again.";
+    }
+
+    if (phase === "completion") {
+      return "The video was uploaded, but the server could not confirm it. Please retry.";
+    }
+
+    return "Your video could not be uploaded. Please try again.";
+  };
+
+  const startUpload = async (
+    uploadFile: File,
+    requestId: number,
+    existingSession?: VideoUploadSession,
+  ) => {
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setUploadError(null);
+    setUploadedVideoId(null);
+    setUploadProgress(existingSession?.storageUploaded ? 100 : 0);
+    setIsUploading(true);
+    setUploadStatus("initializing");
+
+    try {
+      const videoId = await uploadVideoWorkflow(
+        uploadFile,
+        (progressPercent) => {
+          if (requestId === latestRequest.current) {
+            setUploadStatus("uploading");
+            setUploadProgress(progressPercent);
+          }
+        },
+        controller.signal,
+        {
+          existingSession,
+          onSessionCreated: (session) => {
+            if (requestId !== latestRequest.current) return;
+            uploadSessionRef.current = session;
+            setUploadStatus("uploading");
+          },
+          onStorageUploadComplete: () => {
+            if (requestId !== latestRequest.current) return;
+            setUploadProgress(100);
+          },
+        },
+      );
+
+      if (requestId !== latestRequest.current) return;
+
+      setUploadedVideoId(videoId);
+      setUploadProgress(100);
+      setUploadStatus("completed");
+      setIsUploading(false);
+      abortControllerRef.current = null;
+      onUploadSuccess?.(videoId, "");
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+
+      if (requestId !== latestRequest.current) return;
+
+      const phase = err instanceof VideoUploadError ? err.phase : undefined;
+      console.error("Video upload failed", {
+        phase,
+        status: err instanceof VideoUploadError ? err.status : undefined,
+        error: err,
+      });
+      setIsUploading(false);
+      setUploadStatus("failed");
+      setUploadError(getUploadErrorMessage(err, phase));
+      abortControllerRef.current = null;
+    }
+  };
+
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
+    if (isUploading) return;
 
     const requestId = ++latestRequest.current;
     setError(null);
@@ -175,41 +287,17 @@ export default function VideoUploader({
     setFile(validFile);
     onFileChange?.(validFile);
     setShowMainPopup(true);
+    setUploadStatus("initializing");
+    setUploadError(null);
+    setUploadedVideoId(null);
+    uploadSessionRef.current = null;
+    await startUpload(validFile, requestId);
+  };
 
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-
-    abortControllerRef.current = new AbortController();
-
-    try {
-      setIsUploading(true);
-      setUploadProgress(0);
-
-      const videoId = await uploadVideoWorkflow(
-        validFile,
-        (progressPercent) => {
-          setUploadProgress(progressPercent);
-        },
-        abortControllerRef.current.signal
-      );
-
-      setUploadedVideoId(videoId);
-      setIsUploading(false);
-      onUploadSuccess?.(videoId, "");
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        console.log("Upload aborted by user.");
-        return;
-      }
-
-      setIsUploading(false);
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to upload video to Cloud storage."
-      );
-    }
+  const handleRetryUpload = () => {
+    if (!file || isUploading) return;
+    const requestId = ++latestRequest.current;
+    void startUpload(file, requestId, uploadSessionRef.current ?? undefined);
   };
 
   const openFileDialog = () => inputRef.current?.click();
@@ -283,8 +371,11 @@ export default function VideoUploader({
 
     setIsValidating(false);
     setIsUploading(false);
+    setUploadStatus("cancelled");
     setUploadProgress(0);
+    setUploadError(null);
     setUploadedVideoId(null);
+    uploadSessionRef.current = null;
     setFile(null);
     setVideoUrl(null);
     setError(null);
@@ -311,9 +402,127 @@ export default function VideoUploader({
     return `${mins > 0 ? `${mins}m ` : ""}${secs}s`;
   };
 
+  const getCaptionError = (error: unknown): CaptionError => {
+    if (error instanceof ApiError) {
+      switch (error.status) {
+        case 0:
+          return {
+            message:
+              "We couldn't connect to the caption service. Check your connection and try again.",
+            canRetry: true,
+          };
+        case 400:
+          return {
+            message: "The caption request was invalid. Check your video and language selections, then try again.",
+            canRetry: false,
+          };
+        case 401:
+          return {
+            message: "Your session has expired. Sign in again before generating captions.",
+            canRetry: false,
+          };
+        case 403:
+          return {
+            message: "You don't have permission to generate captions for this video.",
+            canRetry: false,
+          };
+        case 404:
+          return {
+            message: "This video or caption job could not be found. Upload the video again and retry.",
+            canRetry: false,
+          };
+        case 409:
+          return {
+            message: "This video is not ready for caption generation yet. Please wait and try again.",
+            canRetry: true,
+          };
+        case 408:
+          return {
+            message: "Caption generation timed out before it could start. Please try again.",
+            canRetry: true,
+          };
+        case 413:
+          return {
+            message: "This video is too large for caption generation. Choose a smaller video.",
+            canRetry: false,
+          };
+        case 422:
+          return {
+            message: "The selected language or video format is not supported. Check your selections and try again.",
+            canRetry: false,
+          };
+        case 429:
+          return {
+            message: "Caption generation is temporarily busy. Please try again in a few moments.",
+            canRetry: true,
+          };
+        case 502:
+        case 503:
+          return {
+            message: "The caption service is temporarily unavailable. Please try again in a few moments.",
+            canRetry: true,
+          };
+        default:
+          return {
+            message: "The caption service couldn't process this request. Please try again.",
+            canRetry: error.status >= 500,
+          };
+      }
+    }
+
+    if (error instanceof Error) {
+      const lowerMessage = error.message.toLowerCase();
+      if (
+        lowerMessage.includes("no audio") ||
+        lowerMessage.includes("audio") ||
+        lowerMessage.includes("media") ||
+        lowerMessage.includes("unsupported format")
+      ) {
+        return {
+          message:
+            "We couldn't find a usable audio track in this video. Check the video and try again.",
+          canRetry: false,
+        };
+      }
+      if (
+        lowerMessage.includes("worker_lease_expired") ||
+        lowerMessage.includes("worker_unavailable")
+      ) {
+        return {
+          message:
+            "The caption processing service is currently unavailable. Your caption generation could not be completed. Please try again.",
+          canRetry: true,
+        };
+      }
+      if (
+        lowerMessage.includes("transcription") ||
+        lowerMessage.includes("deepgram") ||
+        lowerMessage.includes("temporarily unavailable") ||
+        lowerMessage.includes("timed out") ||
+        lowerMessage.includes("timeout")
+      ) {
+        return {
+          message:
+            "The transcription service is temporarily unavailable. Please try again in a few moments.",
+          canRetry: true,
+        };
+      }
+    }
+
+    return {
+      message: "We couldn't generate captions for this video. Please try again.",
+      canRetry: true,
+    };
+  };
+
   const startCaptionGeneration = async () => {
+    if (isGeneratingCaptions) return;
+
     if (!uploadedVideoId) {
-      setError("Please wait until video upload finishes.");
+      setCaptionError({
+        message: "Please wait until video upload finishes.",
+        canRetry: false,
+      });
       return;
     }
 
@@ -321,11 +530,14 @@ export default function VideoUploader({
       !SPEAKING_LANGUAGES.includes(speakingLanguage) ||
       !CAPTION_LANGUAGES.includes(captionLanguage)
     ) {
-      setError("Select a valid speaking and caption language.");
+      setCaptionError({
+        message: "Select a valid speaking and caption language.",
+        canRetry: false,
+      });
       return;
     }
 
-    setError(null);
+    setCaptionError(null);
     setIsGeneratingCaptions(true);
     setCaptionProgress(1);
     setElapsedSeconds(0);
@@ -363,15 +575,39 @@ export default function VideoUploader({
       );
 
       while (!isCompleted && !signal.aborted) {
-        const status = await apiFetch<CaptionJobResponse>(
-          `/api/videos/${uploadedVideoId}/captions`,
-          { signal }
-        );
+        let status: CaptionJobResponse;
+        let pollingFailures = 0;
+        while (true) {
+          try {
+            status = await apiFetch<CaptionJobResponse>(
+              `/api/videos/${uploadedVideoId}/captions`,
+              { signal }
+            );
+            pollingFailures = 0;
+            break;
+          } catch (pollError: unknown) {
+            if (pollError instanceof DOMException && pollError.name === "AbortError") {
+              throw pollError;
+            }
+
+            const isTransient =
+              pollError instanceof ApiError &&
+              (pollError.status === 0 ||
+                pollError.status === 408 ||
+                pollError.status === 429 ||
+                pollError.status >= 500);
+            if (!isTransient || pollingFailures >= 2) {
+              throw pollError;
+            }
+
+            pollingFailures += 1;
+            setCaptionStatusText("Reconnecting to caption service...");
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
 
         if (status.status === "failed") {
-          throw new Error(
-            status.error || "Failed to generate caption please try again"
-          );
+          throw new Error(status.error || "Caption processing failed");
         }
 
         if (status.status === "cancelled") {
@@ -423,7 +659,12 @@ export default function VideoUploader({
         return;
       }
 
-      setError("Failed to generate caption please try again");
+      console.error("Caption generation failed", {
+        videoId: uploadedVideoId,
+        status: err instanceof ApiError ? err.status : undefined,
+        error: err,
+      });
+      setCaptionError(getCaptionError(err));
     }
   };
 
@@ -527,24 +768,50 @@ export default function VideoUploader({
                 <div className="w-full mt-4 px-4 max-w-lg">
                   <div className="flex justify-between text-xs text-gray-400 mb-1">
                     <span>
-                      {isUploading ? "Uploading ..." : "Upload Complete"}
+                      {uploadStatus === "initializing"
+                        ? "Starting upload ..."
+                        : uploadStatus === "uploading"
+                          ? "Uploading ..."
+                          : uploadStatus === "completed"
+                            ? "Upload Complete"
+                            : uploadStatus === "failed"
+                              ? "Upload Failed"
+                              : uploadStatus === "cancelled"
+                                ? "Upload Cancelled"
+                                : "Ready to upload"}
                     </span>
                     <span>{uploadProgress}%</span>
                   </div>
 
                   <div className="w-full h-1.5 bg-neutral-800 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-green-500 transition-all duration-300"
+                      className={`h-full transition-all duration-300 ${
+                        uploadStatus === "failed"
+                          ? "bg-red-500"
+                          : "bg-green-500"
+                      }`}
                       style={{ width: `${uploadProgress}%` }}
                     />
                   </div>
+
+                  {uploadError && (
+                    <div
+                      role="alert"
+                      className="mt-4 rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-left"
+                    >
+                      <p className="text-sm leading-5 text-red-200">
+                        {uploadError}
+                      </p>
+                    
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div className="p-6 border-t border-neutral-900 bg-neutral-950 flex flex-col sm:flex-row gap-6">
                 <button
                   onClick={() => setShowCaptionsPopup(true)}
-                  disabled={isUploading}
+                  disabled={isUploading || uploadStatus !== "completed" || !uploadedVideoId}
                   className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:border-green-500/50 transition-all group disabled:opacity-50"
                 >
                   <div className="w-12 h-12 rounded-full bg-green-500/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
@@ -565,7 +832,7 @@ export default function VideoUploader({
 
                 <button
                   onClick={() => setShowAiEditPopup(true)}
-                  disabled={isUploading}
+                  disabled={isUploading || uploadStatus !== "completed" || !uploadedVideoId}
                   className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-neutral-900 border border-neutral-800 rounded-xl hover:border-green-500/50 transition-all group disabled:opacity-50"
                 >
                   <div className="w-12 h-12 rounded-full bg-green-500/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
@@ -588,7 +855,7 @@ export default function VideoUploader({
           )}
 
           {showCaptionsPopup && (
-            <div className="bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-xl overflow-hidden flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
+            <div className="relative z-10 bg-neutral-950 border border-neutral-800 rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.5)]">
               <div className="flex items-center p-6 border-b border-neutral-900 relative">
                 {!isGeneratingCaptions && (
                   <button
@@ -661,6 +928,36 @@ export default function VideoUploader({
                   </div>
                 </div>
 
+                {captionError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-left"
+                  >
+                    <div className="flex items-start gap-3">
+                      <svg
+                        className="mt-0.5 h-5 w-5 shrink-0 text-red-400"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M12 9v3.75m0 3.75h.008M10.29 3.86l-7.5 13A1.5 1.5 0 004.1 19.1h15.8a1.5 1.5 0 001.3-2.24l-7.5-13a1.5 1.5 0 00-2.61 0z"
+                        />
+                      </svg>
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-red-300">
+                          Caption Generation Failed
+                        </h3>
+                        <p className="mt-1 text-sm leading-5 text-red-200/90">
+                          {captionError.message}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 {/* Updated Caption Generation Loader */}
                 {isGeneratingCaptions && (
                   <div className="bg-neutral-900/90 border border-neutral-800 p-5 rounded-xl">

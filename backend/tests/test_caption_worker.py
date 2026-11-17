@@ -1,8 +1,14 @@
 import unittest
+import threading
+import time
 from unittest.mock import patch
 
 from app.services.caption_service import CaptionProcessingError, CaptionWord, RawSegment
-from app.workers.caption_worker import process_job
+from app.workers.caption_worker import (
+    _lease_heartbeat_interval,
+    _run_lease_heartbeat,
+    process_job,
+)
 
 
 class FakeRepository:
@@ -29,6 +35,27 @@ class FakeRepository:
 
 
 class CaptionWorkerTests(unittest.TestCase):
+    def test_lease_heartbeat_interval_is_bounded(self):
+        self.assertEqual(_lease_heartbeat_interval(3), 1.0)
+        self.assertEqual(_lease_heartbeat_interval(2100), 30.0)
+
+    @patch("app.workers.caption_worker._lease_heartbeat_interval", return_value=0.01)
+    def test_lease_heartbeat_renews_until_stopped(self, _interval):
+        repository = FakeRepository()
+        stop_event = threading.Event()
+        heartbeat = threading.Thread(
+            target=_run_lease_heartbeat,
+            args=(repository, "job-1", "worker-1", 30, stop_event),
+        )
+        heartbeat.start()
+        time.sleep(0.03)
+        stop_event.set()
+        heartbeat.join(timeout=1)
+
+        self.assertFalse(heartbeat.is_alive())
+        self.assertGreaterEqual(len(repository.progress), 1)
+        self.assertEqual(repository.progress[0], ("job-1", "worker-1", 0, 30))
+
     @patch("app.workers.caption_worker.transcribe_video")
     @patch("app.workers.caption_worker.probe_duration", return_value=2.0)
     @patch("app.workers.caption_worker.download_object_to_file")

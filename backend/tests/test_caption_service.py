@@ -11,6 +11,7 @@ from app.services.caption_service import (
     RawSegment,
     _deepgram_transcribe_file,
     extract_audio,
+    select_deepgram_configuration,
     transcribe_video,
     validate_segments,
 )
@@ -47,7 +48,7 @@ class CaptionServiceTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            _deepgram_transcribe_file(client, b"audio", "nova-3"),
+            _deepgram_transcribe_file(client, b"audio", "nova-3", "ur"),
             "response",
         )
         transcribe_file.assert_called_once_with(
@@ -72,19 +73,54 @@ class CaptionServiceTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            _deepgram_transcribe_file(client, b"audio", "nova-3"),
+            _deepgram_transcribe_file(client, b"audio", "nova-3", "multi"),
             "response",
         )
         transcribe_file.assert_called_once_with(
             source={"buffer": b"audio"},
             options={
                 "model": "nova-3",
-                "language": "ur",
+                "language": "multi",
                 "smart_format": True,
                 "punctuate": True,
                 "utterances": True,
             },
         )
+
+    def test_select_deepgram_configuration_uses_nova3_for_urdu(self):
+        configuration = select_deepgram_configuration("urdu", "nova-2cd")
+        self.assertEqual(configuration.model, "nova-3")
+        self.assertEqual(configuration.language, "ur")
+        self.assertFalse(configuration.code_switching_supported)
+
+    def test_select_deepgram_configuration_keeps_mix_explicitly_urdu(self):
+        configuration = select_deepgram_configuration(
+            "urdu_english_mix",
+            "nova-3",
+        )
+        self.assertEqual(configuration.model, "nova-3")
+        self.assertEqual(configuration.language, "ur")
+        self.assertFalse(configuration.code_switching_supported)
+
+    def test_deepgram_permission_errors_are_not_retried(self):
+        client = MagicMock()
+        client.listen.v1.media.transcribe_file.side_effect = RuntimeError(
+            "403 INSUFFICIENT_PERMISSIONS: Project does not have access to the requested model"
+        )
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_audio:
+            temp_path = Path(temp_audio.name)
+            temp_audio.write(b"audio")
+        try:
+            transcriber = DeepgramTranscriber(api_key="test-key", model="nova-2cd")
+            with patch("deepgram.DeepgramClient", return_value=client):
+                with self.assertRaisesRegex(
+                    CaptionProcessingError,
+                    "not authorized to use the configured Nova-3 model",
+                ):
+                    list(transcriber.transcribe(temp_path))
+            client.listen.v1.media.transcribe_file.assert_called_once()
+        finally:
+            temp_path.unlink()
 
     @patch("app.services.caption_service.get_settings")
     def test_deepgram_transcriber_requires_api_key(self, mock_get_settings):
@@ -134,6 +170,10 @@ class CaptionServiceTests(unittest.TestCase):
             transcriber = DeepgramTranscriber(api_key="test-key", model="nova-2")
             result = list(transcriber.transcribe(temp_path, method="direct"))
 
+            mock_client_cls.assert_called_once_with(
+                api_key="test-key",
+                timeout=120.0,
+            )
             self.assertEqual(len(result), 1)
             self.assertEqual(result[0].text, "سلام دنیا")
             self.assertEqual(

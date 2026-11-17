@@ -37,6 +37,29 @@ def configure_logging() -> None:
     )
 
 
+def _lease_heartbeat_interval(lease_seconds: int) -> float:
+    return max(1.0, min(lease_seconds / 3.0, 30.0))
+
+
+def _run_lease_heartbeat(
+    repository: CaptionJobRepository,
+    job_id: str,
+    worker_id: str,
+    lease_seconds: int,
+    stop_event: threading.Event,
+) -> None:
+    interval = _lease_heartbeat_interval(lease_seconds)
+    while not stop_event.wait(interval):
+        try:
+            repository.update_progress(job_id, worker_id, 0, lease_seconds)
+        except Exception:
+            logger.exception(
+                "Caption worker lease heartbeat failed job_id=%s worker_id=%s",
+                job_id,
+                worker_id,
+            )
+
+
 def process_job(job: dict, repository: CaptionJobRepository) -> None:
     settings = get_settings()
     job_id = job["id"]
@@ -50,6 +73,8 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
         job.get("attempts"),
         job.get("progress"),
     )
+    heartbeat_stop = threading.Event()
+    heartbeat_thread: threading.Thread | None = None
     try:
         storage_path = repository.video_storage_path(job["video_id"])
 
@@ -60,6 +85,19 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             1,
             settings.caption_worker_lease_seconds,
         )
+        heartbeat_thread = threading.Thread(
+            target=_run_lease_heartbeat,
+            args=(
+                repository,
+                job_id,
+                worker_id,
+                settings.caption_worker_lease_seconds,
+                heartbeat_stop,
+            ),
+            name=f"caption-lease-{job_id}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
 
         def check_cancelled() -> bool:
             status = repository.get_job_status(job["id"])
@@ -194,6 +232,10 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             error_msg,
             settings.caption_retry_delay_seconds,
         )
+    finally:
+        heartbeat_stop.set()
+        if heartbeat_thread:
+            heartbeat_thread.join(timeout=2)
 
 
 def run_worker(stop_event: threading.Event | None = None) -> None:

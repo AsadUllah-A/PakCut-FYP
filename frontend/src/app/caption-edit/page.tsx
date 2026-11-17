@@ -4,6 +4,7 @@ import { Suspense, useState, useRef, useEffect, useMemo, useCallback } from "rea
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import CustomFontUpload, { FontAsset } from "@/components/caption-editor/CustomFontUpload";
+import { GOOGLE_FONT_OPTIONS } from "@/components/caption-editor/googleFonts";
 import TemplatesTab, { TemplateStyle } from "@/components/caption-editor/TemplatesTab";
 import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components/caption-editor/TransitionsTab";
 
@@ -733,6 +734,15 @@ function CaptionEditorContent() {
     if (font) setFontFamily(font.family_name);
   }, []);
 
+  const handleFontFamilyChange = (value: string) => {
+    if (positionMode === "word" && selectedWordId) {
+      handleUpdateSelectedWordStyle({ fontFamily: value });
+      return;
+    }
+    handleCustomFontSelect(null);
+    setFontFamily(value);
+  };
+
   const handleExport = async () => {
     if (!videoId || captions.length === 0) {
       setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
@@ -1329,11 +1339,7 @@ function CaptionEditorContent() {
                         : fontFamily
                     }
                     onChange={(e) => {
-                      if (positionMode === "word" && selectedWordId) {
-                        handleUpdateSelectedWordStyle({ fontFamily: e.target.value });
-                      } else {
-                        setFontFamily(e.target.value);
-                      }
+                      handleFontFamilyChange(e.target.value);
                     }}
                     className="w-full bg-[#1a1a1b] border border-[#333] rounded px-3 py-2 text-xs text-white focus:outline-none"
                   >
@@ -1342,6 +1348,11 @@ function CaptionEditorContent() {
                     <option value="monospace">Monospace</option>
                     <option value="'Courier New', Courier, monospace">Courier</option>
                     <option value="Anton">Anton</option>
+                    {GOOGLE_FONT_OPTIONS.map((font) => (
+                      <option key={font.family} value={font.family}>
+                        {font.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -1548,7 +1559,7 @@ function CaptionEditorContent() {
                     onChange={(e) =>
                       handleCaptionStartChange(selectedCaptionId, Number(e.target.value))
                     }
-                    className="w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
+                    className="caption-time-input w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
                   />
                 </div>
                 <div className="flex items-center gap-1">
@@ -1560,7 +1571,7 @@ function CaptionEditorContent() {
                     onChange={(e) =>
                       handleCaptionEndChange(selectedCaptionId, Number(e.target.value))
                     }
-                    className="w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
+                    className="caption-time-input w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
                   />
                 </div>
                 <span>
