@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 CaptionTransition = Literal[
     "None",
@@ -25,6 +26,7 @@ from app.core.caption_options import (
 
 
 class CaptionWord(BaseModel):
+    id: str | None = None
     word: str = Field(..., min_length=1)
     start: float = Field(..., ge=0)
     end: float = Field(..., gt=0)
@@ -37,6 +39,7 @@ class CaptionWord(BaseModel):
 
 
 class CaptionSegment(BaseModel):
+    id: str | None = None
     start: float = Field(..., ge=0)
     end: float = Field(..., gt=0)
     text: str = Field(..., min_length=1)
@@ -76,11 +79,115 @@ class CaptionJobResponse(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     captions: list[CaptionSegment] = Field(default_factory=list)
+    # 0 / False  -> captions are the immutable AI transcript.
+    # >=1 / True -> captions are the user's edited timeline; send `captions_version`
+    #               back as `version` when saving (optimistic locking).
+    captions_version: int = Field(0, ge=0)
+    captions_edited: bool = False
     error: str | None = None
 
 
 class CaptionStatusResponse(CaptionJobResponse):
     pass
+
+
+# ==========================================
+# CAPTION TIMELINE EDIT SCHEMAS
+# (user-edited caption timing / text / add / delete)
+# ==========================================
+
+TIMELINE_MAX_SEGMENTS = 2000
+TIMELINE_MAX_WORDS_PER_SEGMENT = 500
+TIMELINE_MAX_TOTAL_WORDS = 20000
+TIMELINE_MAX_TEXT_CHARS = 4000
+TIMELINE_MAX_WORD_CHARS = 200
+# Float / rounding slack when checking that words sit inside their caption.
+TIMELINE_TIME_TOLERANCE_SECONDS = 0.001
+
+
+def _reject_nul(value: str) -> str:
+    # PostgreSQL text/jsonb cannot store U+0000; fail here with a clear 422
+    # instead of an opaque 500 from the database.
+    if "\x00" in value:
+        raise ValueError("Text must not contain NUL characters")
+    return value
+
+
+class TimelineWordEdit(BaseModel):
+    id: str = Field(..., min_length=1, max_length=128)
+    word: str = Field(..., min_length=1, max_length=TIMELINE_MAX_WORD_CHARS)
+    start: float = Field(..., ge=0, allow_inf_nan=False)
+    end: float = Field(..., gt=0, allow_inf_nan=False)
+
+    @field_validator("word")
+    @classmethod
+    def validate_word_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Word must not be blank")
+        return _reject_nul(value)
+
+
+class TimelineSegmentEdit(BaseModel):
+    id: str = Field(..., min_length=1, max_length=128)
+    start: float = Field(..., ge=0, allow_inf_nan=False)
+    end: float = Field(..., gt=0, allow_inf_nan=False)
+    text: str = Field(..., min_length=1, max_length=TIMELINE_MAX_TEXT_CHARS)
+    words: list[TimelineWordEdit] = Field(
+        default_factory=list, max_length=TIMELINE_MAX_WORDS_PER_SEGMENT
+    )
+
+    @field_validator("text")
+    @classmethod
+    def validate_caption_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Caption text must not be blank")
+        return _reject_nul(value)
+
+    @model_validator(mode="after")
+    def validate_timing(self) -> "TimelineSegmentEdit":
+        if self.end <= self.start:
+            raise ValueError(
+                f"Caption '{self.id}': end must be greater than start"
+            )
+
+        tolerance = TIMELINE_TIME_TOLERANCE_SECONDS
+        previous_start: float | None = None
+        for word in self.words:
+            if word.end <= word.start:
+                raise ValueError(
+                    f"Caption '{self.id}': word '{word.id}' must have end greater than start"
+                )
+            if word.start < self.start - tolerance:
+                raise ValueError(
+                    f"Caption '{self.id}': word '{word.id}' starts before its caption"
+                )
+            if word.end > self.end + tolerance:
+                raise ValueError(
+                    f"Caption '{self.id}': word '{word.id}' ends after its caption"
+                )
+            if previous_start is not None and word.start < previous_start - tolerance:
+                raise ValueError(
+                    f"Caption '{self.id}': words must be in chronological order"
+                )
+            previous_start = word.start
+        return self
+
+
+class CaptionTimelineSaveRequest(BaseModel):
+    # The caption job the client was editing. Rejected if a newer job exists,
+    # so edits made against old AI output can never overwrite a newer one.
+    job_id: UUID
+    # Version returned by the previous GET / PUT (0 = nothing saved yet).
+    version: int = Field(0, ge=0)
+    captions: list[TimelineSegmentEdit] = Field(
+        default_factory=list, max_length=TIMELINE_MAX_SEGMENTS
+    )
+
+
+class CaptionTimelineSaveResponse(BaseModel):
+    job_id: str
+    version: int = Field(..., ge=1)
+    updated_at: datetime
 
 
 # ==========================================

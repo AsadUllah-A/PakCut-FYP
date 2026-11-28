@@ -8,6 +8,14 @@ class DuplicateCaptionJobError(RuntimeError):
     """Raised when the database active-job uniqueness constraint wins a race."""
 
 
+class CaptionTimelineConflictError(RuntimeError):
+    """The edited timeline was saved by someone else since the client loaded it."""
+
+
+class CaptionTimelineNotEditableError(RuntimeError):
+    """The caption job is not completed or does not belong to the caller."""
+
+
 class CaptionJobRepository:
     def __init__(self, client: Any) -> None:
         self.client = client
@@ -212,3 +220,62 @@ class CaptionJobRepository:
                 "p_retry_delay_seconds": retry_delay_seconds,
             },
         ).execute()
+
+    # ------------------------------------------------------------------
+    # User-edited caption timeline (overlay on top of the AI transcript)
+    # ------------------------------------------------------------------
+    def get_timeline_edits(self, job_id: str) -> dict[str, Any] | None:
+        response = (
+            self.client.table("caption_timeline_edits")
+            .select("segments, version, updated_at")
+            .eq("job_id", job_id)
+            .limit(1)
+            .execute()
+        )
+        return response.data[0] if response.data else None
+
+    def save_timeline_edits(
+        self,
+        job_id: str,
+        user_id: str,
+        expected_version: int,
+        segments: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Persist the edited timeline atomically (ownership + optimistic lock in SQL)."""
+        try:
+            response = self.client.rpc(
+                "save_caption_timeline_edits",
+                {
+                    "p_job_id": job_id,
+                    "p_user_id": user_id,
+                    "p_expected_version": expected_version,
+                    "p_segments": segments,
+                },
+            ).execute()
+        except Exception as exc:
+            message = str(exc)
+            if "caption_timeline_version_conflict" in message:
+                raise CaptionTimelineConflictError from exc
+            if "caption_timeline_job_not_editable" in message:
+                raise CaptionTimelineNotEditableError from exc
+            raise
+
+        data = response.data
+        if isinstance(data, list):
+            data = data[0] if data else None
+        if not isinstance(data, dict) or "version" not in data:
+            raise RuntimeError(
+                "save_caption_timeline_edits returned an unexpected response shape"
+            )
+        return data
+
+    def delete_timeline_edits(self, job_id: str, user_id: str) -> bool:
+        """Drop the user's edits so the AI transcript is shown again."""
+        response = (
+            self.client.table("caption_timeline_edits")
+            .delete()
+            .eq("job_id", job_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+        return bool(response.data)

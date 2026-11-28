@@ -43,6 +43,7 @@ class ExportCaptionSegment(BaseModel):
 
 class CaptionExportStyle(BaseModel):
     custom_font_id: UUID | None = None
+    caption_direction: Literal["ltr", "rtl", "auto"] = "auto"
     font_family: str = "sans-serif"
     font_weight: int = 700
     text_size: float = 38.0

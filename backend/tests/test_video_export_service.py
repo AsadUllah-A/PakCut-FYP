@@ -1,5 +1,6 @@
 import unittest
 import re
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -12,11 +13,34 @@ from app.services.video_export_service import (
     _font_name,
     _render_style,
     build_ass,
+    probe_video_dimensions,
     render_captioned_video,
 )
 
 
 class VideoExportServiceTests(unittest.TestCase):
+    @patch("app.services.video_export_service.subprocess.run")
+    def test_probe_video_dimensions_reads_ffprobe_json(self, run):
+        run.return_value.stdout = json.dumps({
+            "streams": [{"width": 1920, "height": 1080}]
+        })
+        with TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source.mp4"
+            source.write_bytes(b"video")
+
+            self.assertEqual(probe_video_dimensions(source), (1920, 1080))
+
+            command = run.call_args.args[0]
+            self.assertIn("json", command)
+
+    def test_probe_video_dimensions_rejects_empty_source_file(self):
+        with TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "source.mp4"
+            source.touch()
+
+            with self.assertRaisesRegex(VideoExportError, "Source video file is empty"):
+                probe_video_dimensions(source)
+
     def test_google_font_families_are_written_to_ass_by_family_name(self):
         for family in (
             "Roboto",
@@ -67,6 +91,60 @@ class VideoExportServiceTests(unittest.TestCase):
             1080,
         )
         self.assertIn(r"\fnNoto Sans Arabic", ass)
+
+    def test_explicit_caption_direction_controls_ass_base_direction(self):
+        rtl_style = CaptionExportStyle(caption_direction="rtl")
+        rtl_ass = build_ass(
+            [
+                ExportCaptionSegment(
+                    start=0,
+                    end=1,
+                    text="i just wana tell you jana تیری اداؤں کے قطرے شبنمی",
+                    words=[
+                        ExportCaptionWord(word="i", start=0, end=0.1),
+                        ExportCaptionWord(word="just", start=0.1, end=0.2),
+                        ExportCaptionWord(word="wana", start=0.2, end=0.3),
+                        ExportCaptionWord(word="tell", start=0.3, end=0.4),
+                        ExportCaptionWord(word="you", start=0.4, end=0.5),
+                        ExportCaptionWord(word="jana", start=0.5, end=0.6),
+                        ExportCaptionWord(word="تیری", start=0.6, end=0.7),
+                        ExportCaptionWord(word="اداؤں", start=0.7, end=0.8),
+                        ExportCaptionWord(word="کے", start=0.8, end=0.9),
+                        ExportCaptionWord(word="قطرے", start=0.9, end=1),
+                    ],
+                )
+            ],
+            rtl_style,
+            1920,
+            1080,
+        )
+        self.assertIn("\u200f", rtl_ass)
+        self.assertNotIn("\u2066", rtl_ass)
+        self.assertNotIn("\u2067", rtl_ass)
+        self.assertNotIn("\u2069", rtl_ass)
+        self.assertIn("i ", rtl_ass)
+        self.assertIn("tell ", rtl_ass)
+        self.assertIn("jana", rtl_ass)
+        self.assertIn("تیری", rtl_ass)
+
+        ltr_ass = build_ass(
+            [
+                ExportCaptionSegment(
+                    start=0,
+                    end=1,
+                    text="میرا project ہے",
+                    words=[
+                        ExportCaptionWord(word="میرا", start=0, end=0.3),
+                        ExportCaptionWord(word="project", start=0.3, end=0.7),
+                        ExportCaptionWord(word="ہے", start=0.7, end=1),
+                    ],
+                )
+            ],
+            CaptionExportStyle(caption_direction="ltr"),
+            1920,
+            1080,
+        )
+        self.assertNotIn("\u200f", ltr_ass)
 
     def test_export_style_preserves_independent_layout_fields(self):
         style = CaptionExportStyle(words_per_line=2, words_per_page=8)
@@ -120,7 +198,7 @@ class VideoExportServiceTests(unittest.TestCase):
         self.assertIn("0:00:00.00,0:00:01.00", ass)
         self.assertIn("0:00:01.00,0:00:02.00", ass)
         self.assertIn("&H5ec522&", ass)
-        self.assertIn("Mujhe ", ass)
+        self.assertIn("Mujhe", ass)
         self.assertIn("project", ass)
         self.assertIn("PlayResX: 1920", ass)
         black_ass = build_ass(
@@ -197,7 +275,7 @@ class VideoExportServiceTests(unittest.TestCase):
             1920,
             1080,
         )
-        self.assertIn("mera ", ass)
+        self.assertIn("mera", ass)
         self.assertIn("naam", ass)
         self.assertNotIn("\u200f", ass)
 
@@ -219,6 +297,77 @@ class VideoExportServiceTests(unittest.TestCase):
             1080,
         )
         self.assertIn("\u200f", ass)
+        self.assertNotIn("\u2066", ass)
+        self.assertNotIn("\u2067", ass)
+        self.assertNotIn("\u2069", ass)
+
+    def test_pure_urdu_and_mixed_urdu_sequences_remain_in_logical_order(self):
+        cases = (
+            ("q", "قابل تعریف", ("قابل", "تعریف")),
+            ("u", "جیسی ہو بہو", ("جیسی", "ہو", "بہو")),
+            ("u", "تیری اداؤں کے قطرے شبنمی", ("تیری", "اداؤں", "کے", "قطرے", "شبنمی")),
+            ("u", "پاکستان ایک خوبصورت ملک ہے", ("پاکستان", "ایک", "خوبصورت", "ملک", "ہے")),
+            ("m", "آج ہم Python سیکھیں گے", ("آج", "ہم", "Python", "سیکھیں", "گے")),
+            ("m", "JANA تیری اداؤں کے قطرے", ("JANA", "تیری", "اداؤں", "کے", "قطرے")),
+            ("m", "یہ video بہت اچھی ہے", ("یہ", "video", "بہت", "اچھی", "ہے")),
+        )
+        for _, text, expected_words in cases:
+            with self.subTest(text=text):
+                words = [
+                    ExportCaptionWord(
+                        word=word,
+                        start=index,
+                        end=index + 1,
+                    )
+                    for index, word in enumerate(expected_words)
+                ]
+                segment = ExportCaptionSegment(
+                    start=0,
+                    end=float(len(words)),
+                    text=text,
+                    words=words,
+                )
+                direction = "rtl" if any("\u0590" <= char <= "\u08ff" for char in text) else "ltr"
+                ass = build_ass(
+                    [segment],
+                    CaptionExportStyle(caption_direction=direction),
+                    360,
+                    640,
+                )
+                positions = [ass.find(word) for word in expected_words]
+                self.assertTrue(all(position >= 0 for position in positions))
+                self.assertEqual(positions, sorted(positions))
+                self.assertNotIn("\u2066", ass)
+                self.assertNotIn("\u2067", ass)
+                self.assertNotIn("\u2069", ass)
+
+    def test_roman_urdu_word_sequences_remain_ltr(self):
+        for text, expected_words in (
+            ("Aaj hum Python seekhain ge", ("Aaj", "hum", "Python", "seekhain", "ge")),
+            ("Ye video bohat achi hai", ("Ye", "video", "bohat", "achi", "hai")),
+        ):
+            with self.subTest(text=text):
+                words = [
+                    ExportCaptionWord(word=word, start=index, end=index + 1)
+                    for index, word in enumerate(expected_words)
+                ]
+                ass = build_ass(
+                    [
+                        ExportCaptionSegment(
+                            start=0,
+                            end=float(len(words)),
+                            text=text,
+                            words=words,
+                        )
+                    ],
+                    CaptionExportStyle(caption_direction="ltr"),
+                    360,
+                    640,
+                )
+                positions = [ass.find(word) for word in expected_words]
+                self.assertTrue(all(position >= 0 for position in positions))
+                self.assertEqual(positions, sorted(positions))
+                self.assertNotIn("\u200f", ass)
 
     def test_build_ass_rejects_invalid_word_timing(self):
         with self.assertRaisesRegex(ValidationError, "ends after its caption"):

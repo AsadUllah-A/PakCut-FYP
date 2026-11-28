@@ -60,9 +60,6 @@ type CaptionJobResponse = {
   error: string | null;
 };
 
-const containsRtlText = (value: string) =>
-  [...value].some((character) => /[\u0590-\u08ff]/u.test(character));
-
 const toFiniteNumber = (value: unknown, fallback = 0) => {
   const numericValue = Number(value);
   return Number.isFinite(numericValue) ? numericValue : fallback;
@@ -180,6 +177,8 @@ function CaptionEditorContent() {
   const [isLoadingCaptions, setIsLoadingCaptions] = useState(Boolean(videoId));
   const [jobStatus, setJobStatus] = useState<CaptionJobResponse | null>(null);
   const [retryRequest, setRetryRequest] = useState(0);
+  const captionDirection: "ltr" | "rtl" =
+    jobStatus?.method === "direct" ? "rtl" : "ltr";
 
   // Editor State
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
@@ -782,6 +781,7 @@ function CaptionEditorContent() {
               })),
             })),
             style: {
+              caption_direction: captionDirection,
               font_family: fontFamily,
               font_weight: fontWeight,
               text_size: textSize,
@@ -1030,26 +1030,28 @@ function CaptionEditorContent() {
                     <div className="flex-1 text-right">
                       {isSelected ? (
                         <textarea
-                          dir={containsRtlText(cap.text) ? "rtl" : "ltr"}
+                          dir={captionDirection}
                           value={cap.text}
                           onChange={(e) => handleCaptionTextChange(cap.id, e.target.value)}
                           className="w-full bg-[#222] text-white text-xs p-2 rounded focus:outline-none focus:ring-1 focus:ring-green-500 min-h-[60px] text-right"
-                          style={{ direction: containsRtlText(cap.text) ? "rtl" : "ltr" }}
+                          style={{ direction: captionDirection, unicodeBidi: "plaintext" }}
                         />
                       ) : (
                         <div
                           className="flex flex-wrap gap-x-2 gap-y-1.5 justify-start"
-                          dir={containsRtlText(cap.text) ? "rtl" : "ltr"}
-                          style={{ direction: containsRtlText(cap.text) ? "rtl" : "ltr" }}
+                          dir={captionDirection}
+                          style={{ direction: captionDirection, unicodeBidi: "isolate" }}
                         >
                           {cap.words.map((wItem) => {
                             const isWordActive = currentTime >= wItem.start && currentTime <= wItem.end;
                             return (
                               <span
                                 key={wItem.id}
+                                dir="auto"
                                 className={`px-1 py-0.5 rounded transition-all ${
                                   isWordActive ? "bg-green-500/20 text-green-400 font-semibold" : "text-gray-300"
                                 }`}
+                                style={{ unicodeBidi: "isolate" }}
                               >
                                 {wItem.text}
                               </span>
@@ -1118,7 +1120,7 @@ function CaptionEditorContent() {
             {videoFrame && (
               <div
                 ref={groupOverlayRef}
-                dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
+                dir={captionDirection}
                 className="absolute z-10 flex flex-col items-center justify-center cursor-move select-none p-2"
                 style={{
                   left: `${videoFrame.left - (previewContainerRef.current?.getBoundingClientRect().left || 0) + (groupDisplayPosition.x / 100) * videoFrame.width}px`,
@@ -1126,7 +1128,8 @@ function CaptionEditorContent() {
                   maxWidth: `${videoFrame.width}px`,
                   boxSizing: "border-box",
                   transform: captionAnchorTransform,
-                  direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
+                  direction: captionDirection,
+                  unicodeBidi: "isolate",
                 }}
                 onMouseDown={(event) => {
                   if (positionMode === "group") handleDragStart(event);
@@ -1135,7 +1138,7 @@ function CaptionEditorContent() {
                 {currentDisplayState && (
                   <div
                     key={`${currentDisplayState.captionId}-${currentDisplayState.chunkIndex}-${activeTransition}`}
-                    dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
+                    dir={captionDirection}
                     className={`transition-all drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 text-center ${
                       TRANSITION_CONFIGS[activeTransition as TransitionType]?.cssClass || ""
                     }`}
@@ -1149,7 +1152,7 @@ function CaptionEditorContent() {
                       textTransform: textCase as any,
                       wordBreak: "break-word",
                       overflowWrap: "anywhere",
-                      direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
+                      direction: captionDirection,
                       unicodeBidi: "isolate",
                     }}
                   >
@@ -1169,7 +1172,7 @@ function CaptionEditorContent() {
 
                       if (isCustomMovedWord && !isSelectedAndInWordMode) {
                         return (
-                          <span key={wItem.id} className="invisible pointer-events-none" style={{ display: "inline-block" }}>
+                          <span key={wItem.id} dir="auto" className="invisible pointer-events-none" style={{ display: "inline-block", unicodeBidi: "isolate" }}>
                             {wItem.text}
                           </span>
                         );
@@ -1178,6 +1181,7 @@ function CaptionEditorContent() {
                       return (
                         <span
                           key={wItem.id}
+                          dir="auto"
                           className={isSelectedAndInWordMode ? "invisible pointer-events-none" : undefined}
                           onClick={(event) => {
                             event.stopPropagation();
@@ -1191,6 +1195,7 @@ function CaptionEditorContent() {
                             fontWeight: wFontWeight,
                             fontSize: `${wTextSize}px`,
                             color: wColor,
+                            unicodeBidi: "isolate",
                             transform: isWordActive ? "scale(1.08)" : "scale(1)",
                             transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
                             display: "inline-block",
@@ -1225,7 +1230,7 @@ function CaptionEditorContent() {
                 <div
                   key={`custom-${wItem.id}`}
                   ref={isSelectedAndActive ? wordOverlayRef : undefined}
-                  dir={activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr"}
+                  dir="auto"
                   className="absolute z-30 cursor-move select-none p-2"
                   style={{
                     left: `${videoFrame.left - (previewContainerRef.current?.getBoundingClientRect().left || 0) + (wItem.position.x / 100) * videoFrame.width}px`,
@@ -1238,7 +1243,8 @@ function CaptionEditorContent() {
                     lineHeight,
                     color: wColor,
                     textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
-                    direction: activeCaption && containsRtlText(activeCaption.text) ? "rtl" : "ltr",
+                    direction: captionDirection,
+                    unicodeBidi: "isolate",
                   }}
                   onMouseDown={(event) => {
                     if (positionMode === "word") handleDragStart(event, wItem.id);

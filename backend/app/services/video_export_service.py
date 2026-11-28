@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import json
 import math
 import re
 import subprocess
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
 from app.schemas.video import CaptionExportStyle, ExportCaptionSegment, ExportCaptionWord
+from app.services.font_metrics import libass_font_size
 
 _HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _SAFE_FONT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$")
@@ -50,10 +52,28 @@ class VideoExportError(RuntimeError):
 
 
 _TIMING_EPSILON = 0.001
+_RLM = "\u200f"
+_LRM = "\u200e"
+# ASS Style "Encoding" controls libass' base text direction. Measured with ffmpeg 6.1.1
+# (libass + fribidi + harfbuzz): Encoding 0, 1 and 178 all laid Urdu words out
+# left-to-right (RLM/RLE/RLI had no effect); only -1 (automatic) gave right-to-left order.
+# The old value (1) is what reversed word order in exported videos.
+_ASS_ENCODING_AUTO_BIDI = -1
 
 
 def _is_rtl_text(value: str) -> bool:
     return any("\u0590" <= char <= "\u08ff" for char in value)
+
+
+def _direction_mark(is_rtl: bool) -> str:
+    """Zero-width strong character that pins a line's base direction."""
+    return _RLM if is_rtl else _LRM
+
+
+def _caption_direction(style: CaptionExportStyle, text: str) -> str:
+    if style.caption_direction in {"ltr", "rtl"}:
+        return style.caption_direction
+    return "rtl" if _is_rtl_text(text) else "ltr"
 
 
 def _ass_time(seconds: float) -> str:
@@ -100,7 +120,7 @@ def _font_name(font_family: str, font_weight: int) -> str:
 
 
 def _render_style(style: CaptionExportStyle, text: str) -> CaptionExportStyle:
-    if _is_rtl_text(text) and style.font_family in {"sans-serif", "Arial", "Arial Bold"}:
+    if _caption_direction(style, text) == "rtl" and style.font_family in {"sans-serif", "Arial", "Arial Bold"}:
         return style.model_copy(update={"font_family": "Noto Sans Arabic"})
     return style
 
@@ -159,20 +179,21 @@ def _format_word_text(
     scale_factor: float,
     hide_if_custom_moved: bool = False,
     shadow_only: bool = False,
+    font_dirs: Sequence[Path] = (),
 ) -> str:
     """Formats individual word with exact font, size, and highlight colors matched to Frontend UI."""
     has_custom_pos = word.position_x is not None and word.position_y is not None
+    displayed_word = _ass_text(_display_text(word.word, style.text_case))
 
     if hide_if_custom_moved and has_custom_pos:
-        return r"{\1a&HFF&\2a&HFF&\3a&HFF&\4a&HFF&}" + _ass_text(_display_text(word.word, style.text_case))
+        return r"{\1a&HFF&\2a&HFF&\3a&HFF&\4a&HFF&}" + displayed_word
 
-    text = _ass_text(_display_text(word.word, style.text_case))
+    text = displayed_word
     f_family = word.font_family or style.font_family
     f_weight = word.font_weight if word.font_weight is not None else style.font_weight
     f_name = _font_name(f_family, f_weight)
 
     base_size = word.text_size if word.text_size is not None else style.text_size
-    t_size = base_size * scale_factor
 
     if word.color:
         color = _ass_color(word.color)
@@ -207,6 +228,9 @@ def _format_word_text(
             visual_weight = 900
 
     bold = -1 if visual_weight >= 600 else 0
+    # CSS font-size is an em-size; libass \fs is the font's cell height. Convert so the glyphs
+    # match the editor preview (see font_metrics).
+    t_size = libass_font_size(base_size * scale_factor, f_name, bold=bold == -1, font_dirs=font_dirs)
     scale_tag = f"\\fscx{visual_scale * 100:.0f}\\fscy{visual_scale * 100:.0f}" if visual_scale != 1 else ""
     if shadow_only:
         shadow_color = _ass_color(style.shadow_color)
@@ -233,6 +257,7 @@ def _dialogue(
     transition: str | None = None,
     is_entry_frame: bool = False,
     shadow_only: bool = False,
+    font_dirs: Sequence[Path] = (),
 ) -> str:
     alignment = _alignment(style.text_align)
 
@@ -243,7 +268,9 @@ def _dialogue(
     bold = -1 if style.font_weight >= 600 else 0
 
     scale_factor = video_height / 1080.0
-    font_size = style.text_size * scale_factor
+    font_size = libass_font_size(
+        style.text_size * scale_factor, font_name, bold=bold == -1, font_dirs=font_dirs
+    )
 
     x_percent = max(0.0, min(100.0, requested_x))
     y_percent = max(0.0, min(100.0, requested_y))
@@ -287,11 +314,17 @@ def build_ass(
     style: CaptionExportStyle,
     video_width: int,
     video_height: int,
+    font_dirs: Sequence[Path] | None = None,
 ) -> str:
+    # Must match the fontsdir given to ffmpeg in render_captioned_video, otherwise the
+    # size calibration is computed from a different font file than libass loads.
+    resolved_font_dirs = tuple(font_dirs) if font_dirs is not None else (_PACKAGED_FONTS_DIR,)
     default_font = _font_name(style.font_family, style.font_weight)
     scale_factor = video_height / 1080.0
-    default_font_size = style.text_size * scale_factor
     default_bold = -1 if style.font_weight >= 600 else 0
+    default_font_size = libass_font_size(
+        style.text_size * scale_factor, default_font, bold=default_bold == -1, font_dirs=resolved_font_dirs
+    )
     default_primary = _ass_color(style.primary_color)
     default_outline = _ass_color(style.outline_color)
     default_background = _ass_color_with_alpha(
@@ -313,7 +346,7 @@ def build_ass(
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Default,{default_font},{default_font_size:.2f},{default_primary},{default_primary},{default_outline},{default_background},{default_bold},0,0,0,100,100,{style.letter_spacing * scale_factor:.2f},0,{border_style},{style.outline_width * scale_factor:.2f},{default_shadow * scale_factor:.2f},{_alignment(style.text_align)},10,10,10,1",
+        f"Style: Default,{default_font},{default_font_size:.2f},{default_primary},{default_primary},{default_outline},{default_background},{default_bold},0,0,0,100,100,{style.letter_spacing * scale_factor:.2f},0,{border_style},{style.outline_width * scale_factor:.2f},{default_shadow * scale_factor:.2f},{_alignment(style.text_align)},10,10,10,{_ASS_ENCODING_AUTO_BIDI}",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -354,13 +387,14 @@ def build_ass(
                             segment_style,
                             scale_factor,
                             hide_if_custom_moved=True,
+                            font_dirs=resolved_font_dirs,
                         )
                         for index, w in enumerate(chunk)
                     ]
 
-                    is_rtl = _is_rtl_text(" ".join(w.word for w in chunk))
-                    ordered = list(reversed(highlighted)) if is_rtl else highlighted
-                    line_text = ("\u200f" if is_rtl else "") + _wrap_words(ordered, segment_style.words_per_line)
+                    is_rtl = _caption_direction(segment_style, " ".join(w.word for w in chunk)) == "rtl"
+                    line_mark = _direction_mark(is_rtl)
+                    line_text = _wrap_words(highlighted, segment_style.words_per_line, line_mark)
                     shadow_words = [
                         _format_word_text(
                             w,
@@ -371,11 +405,11 @@ def build_ass(
                             scale_factor,
                             hide_if_custom_moved=True,
                             shadow_only=True,
+                            font_dirs=resolved_font_dirs,
                         )
                         for index, w in enumerate(chunk)
                     ]
-                    ordered_shadow = list(reversed(shadow_words)) if is_rtl else shadow_words
-                    shadow_line_text = ("\u200f" if is_rtl else "") + _wrap_words(ordered_shadow, segment_style.words_per_line)
+                    shadow_line_text = _wrap_words(shadow_words, segment_style.words_per_line, line_mark)
                     # Staggered keeps inline shaping and spacing; its frontend vertical
                     # offsets are unsupported by a single ASS event.
 
@@ -395,6 +429,7 @@ def build_ass(
                                 segment.position_x,
                                 segment.position_y,
                                 shadow_only=True,
+                                font_dirs=resolved_font_dirs,
                             )
                         )
                     lines.append(
@@ -410,6 +445,7 @@ def build_ass(
                             segment.position_y,
                             transition=active_transition,
                             is_entry_frame=is_entry,
+                            font_dirs=resolved_font_dirs,
                         )
                     )
 
@@ -424,6 +460,7 @@ def build_ass(
                                 style=segment_style,
                                 scale_factor=scale_factor,
                                 hide_if_custom_moved=False,
+                                font_dirs=resolved_font_dirs,
                             )
                             if segment_style.text_shadow:
                                 standalone_shadow = _format_word_text(
@@ -435,6 +472,7 @@ def build_ass(
                                     scale_factor=scale_factor,
                                     hide_if_custom_moved=False,
                                     shadow_only=True,
+                                    font_dirs=resolved_font_dirs,
                                 )
                                 lines.append(
                                     _dialogue(
@@ -448,6 +486,7 @@ def build_ass(
                                         w.position_x,
                                         w.position_y,
                                         shadow_only=True,
+                                        font_dirs=resolved_font_dirs,
                                     )
                                 )
                             lines.append(
@@ -463,13 +502,16 @@ def build_ass(
                                     w.position_y,
                                     transition=active_transition,
                                     is_entry_frame=is_entry,
+                                    font_dirs=resolved_font_dirs,
                                 )
                             )
         else:
             fallback_word = ExportCaptionWord(word=segment.text, start=segment.start, end=segment.end)
-            plain_text = (
-                ("\u200f" if _is_rtl_text(segment.text) else "")
-                + _ass_text(_display_text(segment.text, segment_style.text_case))
+            is_rtl = _caption_direction(segment_style, segment.text) == "rtl"
+            line_mark = _direction_mark(is_rtl)
+            plain_text = r"\N".join(
+                line_mark + _ass_text(_display_text(line, segment_style.text_case))
+                for line in segment.text.replace("\r", "").split("\n")
             )
             if segment_style.text_shadow:
                 lines.append(
@@ -484,6 +526,7 @@ def build_ass(
                         segment.position_x,
                         segment.position_y,
                         shadow_only=True,
+                        font_dirs=resolved_font_dirs,
                     )
                 )
             lines.append(
@@ -499,15 +542,21 @@ def build_ass(
                     segment.position_y,
                     transition=active_transition,
                     is_entry_frame=True,
+                    font_dirs=resolved_font_dirs,
                 )
             )
 
     return "\n".join(lines) + "\n"
 
 
-def _wrap_words(words: list[str], words_per_line: int) -> str:
+def _wrap_words(words: list[str], words_per_line: int, line_prefix: str = "") -> str:
+    """Join words into ASS lines; every line starts with ``line_prefix``.
+
+    The direction mark is repeated on every line so a line's base direction never
+    depends on which word (e.g. an English one) happens to start it.
+    """
     return r"\N".join(
-        " ".join(words[index : index + words_per_line])
+        line_prefix + " ".join(words[index : index + words_per_line])
         for index in range(0, len(words), words_per_line)
     )
 
@@ -520,6 +569,11 @@ def probe_video_dimensions(
     input_path: Path,
     ffprobe_binary: str = "ffprobe",
 ) -> tuple[int, int]:
+    if not input_path.is_file():
+        raise VideoExportError("Source video file is missing")
+    if input_path.stat().st_size == 0:
+        raise VideoExportError("Source video file is empty")
+
     try:
         result = subprocess.run(
             [
@@ -531,7 +585,7 @@ def probe_video_dimensions(
                 "-show_entries",
                 "stream=width,height",
                 "-of",
-                "csv=p=0:s=x",
+                "json",
                 str(input_path),
             ],
             check=True,
@@ -539,8 +593,13 @@ def probe_video_dimensions(
             text=True,
             timeout=30,
         )
-        width, height = (int(value) for value in result.stdout.strip().split("x", 1))
-    except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as exc:
+        payload = json.loads(result.stdout)
+        streams = payload.get("streams") if isinstance(payload, dict) else None
+        if not streams:
+            raise ValueError("ffprobe returned no video streams")
+        width = int(streams[0]["width"])
+        height = int(streams[0]["height"])
+    except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, KeyError, json.JSONDecodeError, TypeError) as exc:
         raise VideoExportError("Unable to read video dimensions") from exc
     if width <= 0 or height <= 0:
         raise VideoExportError("Video dimensions are invalid")

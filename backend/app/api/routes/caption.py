@@ -12,9 +12,20 @@ from app.schemas.caption import (
     CaptionJobResponse,
     CaptionSegment,
     CaptionStatusResponse,
+    CaptionTimelineSaveRequest,
+    CaptionTimelineSaveResponse,
 )
 from app.schemas.user import CurrentUser
-from app.services.caption_repository import CaptionJobRepository, DuplicateCaptionJobError
+from app.services.caption_repository import (
+    CaptionJobRepository,
+    CaptionTimelineConflictError,
+    CaptionTimelineNotEditableError,
+    DuplicateCaptionJobError,
+)
+from app.services.caption_timeline import (
+    CaptionTimelineValidationError,
+    build_timeline_segments,
+)
 from app.supabase import supabase
 
 router = APIRouter(prefix="/api/videos", tags=["Captions"])
@@ -42,23 +53,36 @@ def _owned_video(video_id: str, user_id: str) -> dict[str, Any]:
     return response.data
 
 
-def _response(job: dict[str, Any], segments: list[dict[str, Any]] | None = None) -> CaptionJobResponse:
-    captions = [
-        CaptionSegment(
-            start=item["start"],
-            end=item["end"],
-            text=item["text"],
-            words=[
-                {
-                    "word": word["word"],
-                    "start": word["start"],
-                    "end": word["end"],
-                }
-                for word in (item.get("words") or [])
-            ],
+def _response(
+    job: dict[str, Any],
+    segments: list[dict[str, Any]] | None = None,
+    *,
+    captions_version: int = 0,
+    captions_edited: bool = False,
+) -> CaptionJobResponse:
+    captions: list[CaptionSegment] = []
+    for index, item in enumerate(segments or []):
+        # The AI transcript has no stored ids; derive them from the position so
+        # they match the ids the editor already uses (and that saved caption
+        # positions are keyed by). Edited timelines carry their own ids.
+        segment_id = item.get("id") or f"segment-{index + 1}"
+        captions.append(
+            CaptionSegment(
+                id=segment_id,
+                start=item["start"],
+                end=item["end"],
+                text=item["text"],
+                words=[
+                    {
+                        "id": word.get("id") or f"{segment_id}-w-{word_index}",
+                        "word": word["word"],
+                        "start": word["start"],
+                        "end": word["end"],
+                    }
+                    for word_index, word in enumerate(item.get("words") or [])
+                ],
+            )
         )
-        for item in (segments or [])
-    ]
     return CaptionJobResponse(
         job_id=str(job["id"]),
         video_id=str(job["video_id"]),
@@ -74,7 +98,34 @@ def _response(job: dict[str, Any], segments: list[dict[str, Any]] | None = None)
         started_at=job.get("started_at"),
         completed_at=job.get("completed_at"),
         captions=captions,
+        captions_version=captions_version,
+        captions_edited=captions_edited,
         error=job.get("error_message"),
+    )
+
+
+def _effective_segments(
+    job: dict[str, Any], repository: CaptionJobRepository
+) -> tuple[list[dict[str, Any]], int, bool]:
+    """Captions the editor should show: the user's edits if any, else the AI output."""
+    if job["status"] == "completed":
+        edits = repository.get_timeline_edits(str(job["id"]))
+        if edits:
+            return edits.get("segments") or [], int(edits["version"]), True
+    return repository.segments(job["id"]), 0, False
+
+
+def _status_response(
+    job: dict[str, Any], repository: CaptionJobRepository
+) -> CaptionStatusResponse:
+    segments, version, edited = _effective_segments(job, repository)
+    return CaptionStatusResponse(
+        **_response(
+            job,
+            segments,
+            captions_version=version,
+            captions_edited=edited,
+        ).model_dump()
     )
 
 
@@ -144,9 +195,7 @@ async def get_caption_status(
         job["status"],
         job.get("progress"),
     )
-    return CaptionStatusResponse(
-        **_response(job, repository.segments(job["id"])).model_dump()
-    )
+    return _status_response(job, repository)
 
 
 @router.post("/{video_id}/captions/cancel", status_code=status.HTTP_200_OK)
@@ -179,3 +228,100 @@ async def cancel_caption_job(
         active_job["status"],
     )
     return {"message": "Caption job cancelled successfully.", "job_id": str(active_job["id"])}
+
+
+@router.put(
+    "/{video_id}/captions/timeline",
+    response_model=CaptionTimelineSaveResponse,
+)
+async def save_caption_timeline(
+    video_id: str,
+    payload: CaptionTimelineSaveRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CaptionTimelineSaveResponse:
+    """Persist the user's edited caption timeline (timing, text, added/removed captions)."""
+    user_id = str(current_user.id)
+    _owned_video(video_id, user_id)
+    repository = CaptionJobRepository(supabase)
+
+    job = repository.latest(video_id, user_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="No caption job exists for this video.")
+    if str(job["id"]) != str(payload.job_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A newer caption job exists for this video. Reload the editor.",
+        )
+    if job["status"] != "completed":
+        raise HTTPException(
+            status_code=409,
+            detail="Captions can be edited only after transcription has completed.",
+        )
+
+    try:
+        segments = build_timeline_segments(
+            payload.captions,
+            max_end_seconds=float(get_settings().caption_max_duration_seconds),
+        )
+    except CaptionTimelineValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        saved = repository.save_timeline_edits(
+            str(job["id"]), user_id, payload.version, segments
+        )
+    except CaptionTimelineConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Captions were changed in another session. Reload before saving.",
+        ) from exc
+    except CaptionTimelineNotEditableError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Captions can be edited only after transcription has completed.",
+        ) from exc
+
+    logger.info(
+        "Caption timeline saved job_id=%s video_id=%s segments=%d version=%s",
+        job["id"],
+        video_id,
+        len(segments),
+        saved["version"],
+    )
+    return CaptionTimelineSaveResponse(
+        job_id=str(job["id"]),
+        version=int(saved["version"]),
+        updated_at=saved["updated_at"],
+    )
+
+
+@router.delete(
+    "/{video_id}/captions/timeline",
+    response_model=CaptionStatusResponse,
+)
+async def reset_caption_timeline(
+    video_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CaptionStatusResponse:
+    """Discard the user's edits and return the original AI captions."""
+    user_id = str(current_user.id)
+    _owned_video(video_id, user_id)
+    repository = CaptionJobRepository(supabase)
+
+    job = repository.latest(video_id, user_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="No caption job exists for this video.")
+    if job["status"] != "completed":
+        raise HTTPException(
+            status_code=409,
+            detail="Captions can be reset only after transcription has completed.",
+        )
+
+    removed = repository.delete_timeline_edits(str(job["id"]), user_id)
+    logger.info(
+        "Caption timeline reset job_id=%s video_id=%s had_edits=%s",
+        job["id"],
+        video_id,
+        removed,
+    )
+    return _status_response(job, repository)
