@@ -7,6 +7,9 @@ import CustomFontUpload, { FontAsset } from "@/components/caption-editor/CustomF
 import { GOOGLE_FONT_OPTIONS } from "@/components/caption-editor/googleFonts";
 import TemplatesTab, { TemplateStyle } from "@/components/caption-editor/TemplatesTab";
 import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components/caption-editor/TransitionsTab";
+import CaptionTimeline from "@/components/caption-editor/CaptionTimeline";
+import { buildSegmentSnapshot, findFreeSlot, roundTime } from "@/components/caption-editor/captionTiming";
+import { useCaptionSegmentAutosave } from "@/components/caption-editor/useCaptionSegmentAutosave";
 
 type WordStyle = {
   fontFamily?: string;
@@ -55,8 +58,11 @@ type CaptionJobResponse = {
     start: number;
     end: number;
     text: string;
-    words?: Array<{ start: number; end: number; word: string }>;
+    words?: Array<{ id?: string; start: number; end: number; word: string }>;
   }>;
+  /** 0 = original AI transcript, >=1 = the user's saved edits (version for optimistic locking). */
+  captions_version?: number;
+  captions_edited?: boolean;
   error: string | null;
 };
 
@@ -71,7 +77,7 @@ const normalizeCaptionSegments = (
     start?: unknown;
     end?: unknown;
     text?: unknown;
-    words?: Array<{ start?: unknown; end?: unknown; word?: unknown }>;
+    words?: Array<{ id?: unknown; start?: unknown; end?: unknown; word?: unknown }>;
   }> = []
 ): CaptionItem[] => {
   return segments
@@ -110,7 +116,10 @@ const normalizeCaptionSegments = (
               return null;
             }
             return {
-              id: `${candidateId}-w-${wIdx}`,
+              id:
+                typeof w.id === "string" && w.id.trim() !== ""
+                  ? w.id
+                  : `${candidateId}-w-${wIdx}`,
               text: wordText,
               start: wStart,
               end: wEnd,
@@ -151,8 +160,6 @@ const formatTime = (timeInSeconds: number) => {
   const secs = Math.floor(timeInSeconds % 60);
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 };
-
-const MIN_CAPTION_DURATION = 0.1;
 
 function CaptionEditorContent() {
   const router = useRouter();
@@ -200,6 +207,21 @@ function CaptionEditorContent() {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveChainRef = useRef(Promise.resolve());
 
+  // Persistence of the edited caption timeline (timing / text / add / delete).
+  const segmentSnapshot = useMemo(() => buildSegmentSnapshot(captions), [captions]);
+  const segmentsSyncEnabled = jobStatus?.status === "completed";
+  const {
+    status: segmentSaveStatus,
+    errorMessage: segmentSaveError,
+    markSynced: markSegmentsSynced,
+    retry: retrySegmentSave,
+  } = useCaptionSegmentAutosave({
+    videoId,
+    jobId: jobStatus?.job_id ?? null,
+    enabled: segmentsSyncEnabled,
+    snapshot: segmentSnapshot,
+  });
+
   // UI / Styling States
   const [activeRightTab, setActiveRightTab] = useState<"Text" | "Templates" | "Transitions">("Text");
   const [showCaptionTools, setShowCaptionTools] = useState(false);
@@ -229,6 +251,26 @@ function CaptionEditorContent() {
   const [borderRadius, setBorderRadius] = useState(6);
   const [textShadow, setTextShadow] = useState(false);
   const [activeTransition, setActiveTransition] = useState("Fade");
+
+  const applyServerCaptions = useCallback(
+    (data: CaptionJobResponse) => {
+      const normalized = normalizeCaptionSegments(data.captions);
+      const next = normalized.map((caption) => ({
+        ...caption,
+        position: savedPositionsRef.current.get(caption.id) ?? caption.position,
+        words: caption.words.map((word) => ({
+          ...word,
+          position: savedPositionsRef.current.get(word.id) ?? word.position,
+        })),
+      }));
+      if (data.status === "completed") {
+        // Tell the autosave what the server holds so loading is never mistaken for an edit.
+        markSegmentsSynced(buildSegmentSnapshot(next), data.captions_version ?? 0);
+      }
+      setCaptions(next);
+    },
+    [markSegmentsSynced]
+  );
 
   useEffect(() => {
     if (!videoId) {
@@ -265,17 +307,7 @@ function CaptionEditorContent() {
         const data = await apiFetch<CaptionJobResponse>(`/api/videos/${videoId}/captions`);
         if (isCancelled) return;
         setJobStatus(data);
-        const normalized = normalizeCaptionSegments(data.captions);
-        setCaptions(
-          normalized.map((caption) => ({
-            ...caption,
-            position: savedPositionsRef.current.get(caption.id) ?? caption.position,
-            words: caption.words.map((word) => ({
-              ...word,
-              position: savedPositionsRef.current.get(word.id) ?? word.position,
-            })),
-          }))
-        );
+        applyServerCaptions(data);
         setCaptionError(null);
 
         if (data.status === "completed") {
@@ -324,7 +356,7 @@ function CaptionEditorContent() {
       isCancelled = true;
       stopPolling();
     };
-  }, [videoId, retryRequest]);
+  }, [videoId, retryRequest, applyServerCaptions]);
 
   useEffect(() => {
     if (!videoId) return;
@@ -558,66 +590,105 @@ function CaptionEditorContent() {
     setCaptions((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
   };
 
-  const handleCaptionStartChange = (id: string, value: number) => {
-    const caption = captions.find((item) => item.id === id);
-    if (!caption || !Number.isFinite(value)) return;
-    const earliestWordStart =
-      caption.words.length > 0
-        ? Math.min(...caption.words.map((word) => word.start))
-        : caption.end - MIN_CAPTION_DURATION;
-    const start = Math.max(
-      0,
-      Math.min(value, caption.end - MIN_CAPTION_DURATION, earliestWordStart)
-    );
-    handleUpdateCaption(id, { start });
+  /** Move the playhead without starting playback (timeline scrubbing / after an edit). */
+  const seekToTime = (time: number) => {
+    if (videoRef.current) videoRef.current.currentTime = time;
+    setCurrentTime(time);
   };
 
-  const handleCaptionEndChange = (id: string, value: number) => {
-    const caption = captions.find((item) => item.id === id);
-    if (!caption || !Number.isFinite(value)) return;
-    const latestWordEnd =
-      caption.words.length > 0
-        ? Math.max(...caption.words.map((word) => word.end))
-        : caption.start + MIN_CAPTION_DURATION;
-    const end = Math.max(value, caption.start + MIN_CAPTION_DURATION, latestWordEnd);
-    handleUpdateCaption(id, { end });
-  };
+  /** Receives the fully re-timed caption (window + words) from the timeline. */
+  const handleTimingChange = useCallback((updated: CaptionItem) => {
+    setCaptions((prev) => prev.map((caption) => (caption.id === updated.id ? updated : caption)));
+  }, []);
 
   const handleDeleteCaption = (id: string) => {
     setCaptions((prev) => prev.filter((c) => c.id !== id));
     if (selectedCaptionId === id) setSelectedCaptionId(null);
   };
 
-  const handleAddCaption = () => {
-    const start = currentTime;
-    const end = Math.min(currentTime + 2, duration || currentTime + 2);
+  const createCaptionId = () =>
+    `custom-${
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    }`;
+
+  /** Adds a caption in a free gap at the playhead. Returns a message when there is no room. */
+  const handleAddCaption = (): string | null => {
+    const slot = findFreeSlot(captions, currentTime, duration);
+    if (!slot) return "No free space at the playhead. Move it to a gap between captions.";
+    const id = createCaptionId();
     const newCap: CaptionItem = {
-      id: `custom-${Date.now()}`,
+      id,
       text: "New Caption",
-      start,
-      end,
-      words: [{ id: `w-${Date.now()}`, text: "New Caption", start, end }],
+      start: slot.start,
+      end: slot.end,
+      words: [{ id: `${id}-w-0`, text: "New Caption", start: slot.start, end: slot.end }],
     };
     setCaptions((prev) => [...prev, newCap].sort((a, b) => a.start - b.start));
-    setSelectedCaptionId(newCap.id);
+    setSelectedCaptionId(id);
+    return null;
   };
 
   const handleCaptionTextChange = (id: string, newText: string) => {
     const caption = captions.find((c) => c.id === id);
     if (!caption) return;
     const rawWords = newText.split(/\s+/).filter(Boolean);
+
+    // Keep existing word ids (so saved word positions stay attached) but never
+    // hand out the same id twice: ids are unique keys for positions and React.
+    const usedIds = new Set<string>();
+    let nextSuffix = caption.words.length;
+    const allocateWordId = (preferred?: string): string => {
+      if (preferred && !usedIds.has(preferred)) {
+        usedIds.add(preferred);
+        return preferred;
+      }
+      let candidate = `${caption.id}-w-${nextSuffix++}`;
+      while (usedIds.has(candidate) || caption.words.some((w) => w.id === candidate)) {
+        candidate = `${caption.id}-w-${nextSuffix++}`;
+      }
+      usedIds.add(candidate);
+      return candidate;
+    };
+
     const totalDuration = caption.end - caption.start;
     const durationPerWord = rawWords.length > 0 ? totalDuration / rawWords.length : totalDuration;
 
-    const newWords = rawWords.map((word, wIdx) => ({
-      id: caption.words[wIdx]?.id ?? `${caption.id}-w-${wIdx}`,
+    const newWords: WordItem[] = rawWords.map((word, wIdx) => ({
+      id: allocateWordId(caption.words[wIdx]?.id),
       text: word,
-      start: caption.start + wIdx * durationPerWord,
-      end: caption.start + (wIdx + 1) * durationPerWord,
+      start: roundTime(caption.start + wIdx * durationPerWord),
+      end:
+        wIdx === rawWords.length - 1
+          ? caption.end
+          : roundTime(caption.start + (wIdx + 1) * durationPerWord),
       position: caption.words[wIdx]?.position,
       style: caption.words[wIdx]?.style,
     }));
     handleUpdateCaption(id, { text: newText, words: newWords });
+  };
+
+  /** Discard every caption edit and go back to the original transcription. */
+  const handleResetCaptions = async () => {
+    if (!videoId) return;
+    const confirmed = window.confirm(
+      "Reset all caption timing and text to the original transcription? Your caption edits will be lost."
+    );
+    if (!confirmed) return;
+    try {
+      const data = await apiFetch<CaptionJobResponse>(`/api/videos/${videoId}/captions/timeline`, {
+        method: "DELETE",
+      });
+      setJobStatus(data);
+      applyServerCaptions(data);
+      setSelectedCaptionId(null);
+      setCaptionError(null);
+    } catch (error) {
+      setCaptionError(
+        error instanceof ApiError ? error.message : "Captions could not be reset. Please try again."
+      );
+    }
   };
 
   const activeCaption = useMemo(() => {
@@ -1541,134 +1612,33 @@ function CaptionEditorContent() {
       </div>
 
       {/* 3. BOTTOM TIMELINE */}
-      <div className="h-[200px] bg-[#111] border-t border-[#222] flex flex-col shrink-0">
-        <div className="flex justify-between items-center px-4 py-2 border-b border-[#222] bg-[#141415]">
-          <div className="flex items-center gap-6">
-            <button
-              onClick={handleAddCaption}
-              className="text-xs font-semibold px-3 py-1.5 bg-[#222] hover:bg-[#333] text-green-500 rounded flex items-center gap-1.5 transition"
-            >
-              <span>+</span> Caption
-            </button>
-
-            {selectedCaptionId && (
-              <div className="flex items-center gap-4 text-[10px] text-gray-400 font-mono bg-[#1a1a1b] px-3 py-1 rounded border border-[#333]">
-                <span className="text-green-500 font-bold uppercase truncate max-w-[80px]">
-                  {selectedCaptionId}
-                </span>
-                <div className="flex items-center gap-1">
-                  <span>Start</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={captions.find((c) => c.id === selectedCaptionId)?.start.toFixed(1) || 0}
-                    onChange={(e) =>
-                      handleCaptionStartChange(selectedCaptionId, Number(e.target.value))
-                    }
-                    className="caption-time-input w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
-                  />
-                </div>
-                <div className="flex items-center gap-1">
-                  <span>End</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={captions.find((c) => c.id === selectedCaptionId)?.end || 0}
-                    onChange={(e) =>
-                      handleCaptionEndChange(selectedCaptionId, Number(e.target.value))
-                    }
-                    className="caption-time-input w-12 bg-[#111] border border-[#444] rounded px-1 text-white text-center"
-                  />
-                </div>
-                <span>
-                  Dur{" "}
-                  <strong className="text-gray-200">
-                    {(
-                      (captions.find((c) => c.id === selectedCaptionId)?.end || 0) -
-                      (captions.find((c) => c.id === selectedCaptionId)?.start || 0)
-                    ).toFixed(1)}
-                    s
-                  </strong>
-                </span>
-                <button
-                  onClick={() => handleDeleteCaption(selectedCaptionId)}
-                  className="ml-2 text-red-500 hover:text-red-400 font-bold"
-                  title="Delete Caption"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setTimelineZoom((z) => Math.max(0.5, z - 0.2))}
-              className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400"
-            >
-              -
-            </button>
-            <span className="text-[10px] w-10 text-center text-gray-400">{Math.round(timelineZoom * 100)}%</span>
-            <button
-              onClick={() => setTimelineZoom((z) => Math.min(3, z + 0.2))}
-              className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400"
-            >
-              +
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-x-auto relative bg-[#0a0a0a] px-4 pt-6 pb-2 custom-scrollbar">
-          <div
-            className="flex text-[10px] text-gray-600 font-mono absolute top-1"
-            style={{ width: `${Math.max(1000, duration * 20) * timelineZoom}px` }}
-          >
-            {Array.from({ length: Math.ceil(duration || 60) + 1 }).map((_, i) => (
-              <span key={i} className="absolute" style={{ left: `${(i / (duration || 60)) * 100}%` }}>
-                00:{i.toString().padStart(2, "0")}
-              </span>
-            ))}
-          </div>
-
-          <div
-            className="mt-2 flex gap-1 relative items-center h-12 bg-[#1a1a1a] rounded"
-            style={{ width: `${Math.max(1000, duration * 20) * timelineZoom}px` }}
-          >
-            <div
-              className="absolute top-0 bottom-0 w-[2px] bg-green-500 z-20 pointer-events-none shadow-[0_0_10px_#22c55e]"
-              style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%` }}
-            >
-              <div className="w-3 h-3 bg-green-500 rounded-full absolute -top-1.5 -left-[5px]"></div>
-            </div>
-
-            {captions.map((cap) => {
-              const maxDur = duration || 60;
-              const leftPos = (cap.start / maxDur) * 100;
-              const width = ((cap.end - cap.start) / maxDur) * 100;
-              const isSelected = selectedCaptionId === cap.id;
-              return (
-                <div
-                  key={cap.id}
-                  onClick={() => {
-                    jumpToTime(cap.start);
-                    setSelectedCaptionId(cap.id);
-                  }}
-                  className={`absolute h-full border rounded-sm flex items-center px-2 cursor-pointer overflow-hidden transition-colors ${
-                    isSelected
-                      ? "bg-green-500/30 border-green-500"
-                      : "bg-[#1b2b1a] border-green-500/40 hover:bg-[#22c55e]/20"
-                  }`}
-                  style={{ left: `${leftPos}%`, width: `${width}%` }}
-                >
-                  <span className="text-[10px] text-white truncate w-full z-10 font-mono" dir="rtl">
-                    {cap.text}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
+      <CaptionTimeline
+        captions={captions}
+        duration={duration}
+        currentTime={currentTime}
+        zoom={timelineZoom}
+        onZoomChange={setTimelineZoom}
+        selectedCaptionId={selectedCaptionId}
+        onSelectCaption={setSelectedCaptionId}
+        onJumpToCaption={(id) => {
+          const target = captions.find((caption) => caption.id === id);
+          setSelectedCaptionId(id);
+          if (target) jumpToTime(target.start);
+        }}
+        onSeek={seekToTime}
+        onTimingChange={handleTimingChange}
+        onAddCaption={handleAddCaption}
+        onDeleteCaption={handleDeleteCaption}
+        onResetCaptions={() => void handleResetCaptions()}
+        canReset={
+          segmentsSyncEnabled && segmentSaveStatus !== "saving" && segmentSaveStatus !== "pending"
+        }
+        direction={captionDirection}
+        saveStatus={segmentSaveStatus}
+        saveError={segmentSaveError}
+        onRetrySave={retrySegmentSave}
+        onReload={() => setRetryRequest((count) => count + 1)}
+      />
 
       <style
         dangerouslySetInnerHTML={{
