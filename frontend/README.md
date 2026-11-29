@@ -66,4 +66,13 @@ More features and improvements will be added in future versions.
 License
 
 This project is developed for educational purposes as part of a Final Year Project.
->>>>>>> 0f4fdab23e47b5193a60d73f542e3d53026bfb5b
+
+npm run dev
+
+venv\Scripts\activate.ps1
+
+python -m uvicorn app.main:app --reload --port 8000
+
+python -m app.workers.caption_worker
+
+
