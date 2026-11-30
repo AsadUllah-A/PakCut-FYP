@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { Fragment, Suspense, useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import CustomFontUpload, { FontAsset } from "@/components/caption-editor/CustomFontUpload";
@@ -10,6 +10,14 @@ import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components
 import CaptionTimeline from "@/components/caption-editor/CaptionTimeline";
 import { buildSegmentSnapshot, findFreeSlot, roundTime } from "@/components/caption-editor/captionTiming";
 import { useCaptionSegmentAutosave } from "@/components/caption-editor/useCaptionSegmentAutosave";
+import {
+  anchorTransform,
+  chunkIntoLines,
+  clampPercent,
+  layoutScale,
+  resolveCaptionFontFamily,
+  rowAlignment,
+} from "@/components/caption-editor/captionLayout";
 
 type WordStyle = {
   fontFamily?: string;
@@ -171,6 +179,7 @@ function CaptionEditorContent() {
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const groupOverlayRef = useRef<HTMLDivElement>(null);
   const wordOverlayRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -200,7 +209,10 @@ function CaptionEditorContent() {
   const [isDraggingCaption, setIsDraggingCaption] = useState(false);
   const [positionMode, setPositionMode] = useState<"group" | "word">("group");
   const [selectedWordId, setSelectedWordId] = useState<string | null>(null);
+  // Displayed video frame: `videoFrame` in viewport coordinates (drag maths, font scale) and
+  // `frameOffset` relative to the preview container's padding box (overlay placement).
   const [videoFrame, setVideoFrame] = useState<DOMRect | null>(null);
+  const [frameOffset, setFrameOffset] = useState({ left: 0, top: 0 });
   const editVersionRef = useRef(0);
   const savedPositionsRef = useRef<Map<string, SavedPosition>>(new Map());
   const [editsLoaded, setEditsLoaded] = useState(false);
@@ -408,6 +420,9 @@ function CaptionEditorContent() {
         if (savedStyle.wordsPerPage !== undefined) setWordsPerPage(savedStyle.wordsPerPage);
         if (savedStyle.wordLayout) setWordLayout(savedStyle.wordLayout);
         if (savedStyle.activeTransition) setActiveTransition(savedStyle.activeTransition);
+        if (savedStyle.positionY !== undefined) {
+          setCaptionPosition((position) => ({ ...position, y: clampPercent(savedStyle.positionY as number) }));
+        }
         setEditsLoaded(true);
       })
       .catch(() => {
@@ -451,6 +466,7 @@ function CaptionEditorContent() {
         wordsPerPage,
         wordLayout,
         activeTransition,
+        positionY: captionPosition.y,
       };
       saveChainRef.current = saveChainRef.current
         .then(() =>
@@ -483,6 +499,7 @@ function CaptionEditorContent() {
     backgroundColor,
     backgroundOpacity,
     borderRadius,
+    captionPosition.y,
     captions,
     editsLoaded,
     emphasisColor,
@@ -526,14 +543,22 @@ function CaptionEditorContent() {
     const video = videoRef.current;
     const container = previewContainerRef.current;
     if (!video || !container || !video.videoWidth || !video.videoHeight) return;
-    const bounds = container.getBoundingClientRect();
-    const scale = Math.min(bounds.width / video.videoWidth, bounds.height / video.videoHeight);
+    // The <video> fills the container's padding box (clientWidth/Height, i.e. without its border),
+    // and object-contain letterboxes the picture inside it.
+    const availableWidth = container.clientWidth;
+    const availableHeight = container.clientHeight;
+    if (!availableWidth || !availableHeight) return;
+    const scale = Math.min(availableWidth / video.videoWidth, availableHeight / video.videoHeight);
     const width = video.videoWidth * scale;
     const height = video.videoHeight * scale;
+    const offsetLeft = (availableWidth - width) / 2;
+    const offsetTop = (availableHeight - height) / 2;
+    const bounds = container.getBoundingClientRect();
+    setFrameOffset({ left: offsetLeft, top: offsetTop });
     setVideoFrame(
       new DOMRect(
-        bounds.left + (bounds.width - width) / 2,
-        bounds.top + (bounds.height - height) / 2,
+        bounds.left + container.clientLeft + offsetLeft,
+        bounds.top + container.clientTop + offsetTop,
         width,
         height
       )
@@ -770,13 +795,15 @@ function CaptionEditorContent() {
 
   const handleDragMove = (e: React.MouseEvent) => {
     if (!isDraggingCaption || !videoFrame || !activeCaption) return;
-    const rect = videoFrame;
+    // Measure the frame element itself so the stored percentage is exactly what the overlay shows.
+    const rect = frameRef.current?.getBoundingClientRect() ?? videoFrame;
+    if (!rect.width || !rect.height) return;
 
     const rawX = ((e.clientX - rect.left) / rect.width) * 100;
     const rawY = ((e.clientY - rect.top) / rect.height) * 100;
 
-    const x = Math.max(0, Math.min(100, Number(rawX.toFixed(2))));
-    const y = Math.max(0, Math.min(100, Number(rawY.toFixed(2))));
+    const x = clampPercent(Number(rawX.toFixed(2)));
+    const y = clampPercent(Number(rawY.toFixed(2)));
 
     setCaptions((items) =>
       items.map((caption) => {
@@ -929,19 +956,20 @@ function CaptionEditorContent() {
   const effectiveFontFamily = selectedFont?.family_name || fontFamily;
 
   const groupDisplayPosition = activeCaption?.position ?? captionPosition;
-  const captionAnchorTransform =
-    textAlign === "left"
-      ? "translate(0, -50%)"
-      : textAlign === "right"
-        ? "translate(-100%, -50%)"
-        : "translate(-50%, -50%)";
+  const captionAnchorTransform = anchorTransform(textAlign);
+  const captionRowAlignment = rowAlignment(textAlign);
 
-  const previewFontSize = videoFrame
-    ? textSize * (videoFrame.height / 1080)
-    : textSize;
-  const previewLetterSpacing = videoFrame
-    ? letterSpacing * (videoFrame.height / 1080)
-    : letterSpacing;
+  // Reference pixels (1080-high frame) -> pixels of the displayed frame; same rule as the export.
+  const frameScale = videoFrame ? layoutScale(videoFrame.height) : 1;
+  const previewFontSize = textSize * frameScale;
+  const previewLetterSpacing = letterSpacing * frameScale;
+  // Same family the export draws with (RTL + default sans-serif -> Noto Sans Arabic).
+  const previewFontFamily = resolveCaptionFontFamily(effectiveFontFamily, captionDirection);
+  const resolveWordFont = (word: WordItem) => ({
+    fontFamily: word.style?.fontFamily || previewFontFamily,
+    fontWeight: word.style?.fontWeight || fontWeight,
+    fontSize: word.style?.textSize ? word.style.textSize * frameScale : previewFontSize,
+  });
 
   return (
     <div
@@ -1187,148 +1215,195 @@ function CaptionEditorContent() {
               </button>
             </div>
 
-            {/* MAIN CAPTION GROUP OVERLAY */}
+            {/* CAPTION OVERLAYS
+                Everything below is positioned in percent of the *displayed video frame* and clipped to it,
+                exactly like the export: the anchor is the vertical centre of the block (centre / left / right
+                edge for the chosen alignment), lines break every `wordsPerLine` words and never wrap on their own.
+                The rules are shared with the backend through captionLayout.ts. */}
             {videoFrame && (
               <div
-                ref={groupOverlayRef}
-                dir={captionDirection}
-                className="absolute z-10 flex flex-col items-center justify-center cursor-move select-none p-2"
+                ref={frameRef}
+                className="absolute overflow-hidden pointer-events-none"
                 style={{
-                  left: `${videoFrame.left - (previewContainerRef.current?.getBoundingClientRect().left || 0) + (groupDisplayPosition.x / 100) * videoFrame.width}px`,
-                  top: `${videoFrame.top - (previewContainerRef.current?.getBoundingClientRect().top || 0) + (groupDisplayPosition.y / 100) * videoFrame.height}px`,
-                  maxWidth: `${videoFrame.width}px`,
-                  boxSizing: "border-box",
-                  transform: captionAnchorTransform,
-                  direction: captionDirection,
-                  unicodeBidi: "isolate",
-                }}
-                onMouseDown={(event) => {
-                  if (positionMode === "group") handleDragStart(event);
+                  left: `${frameOffset.left}px`,
+                  top: `${frameOffset.top}px`,
+                  width: `${videoFrame.width}px`,
+                  height: `${videoFrame.height}px`,
                 }}
               >
-                {currentDisplayState && (
-                  <div
-                    key={`${currentDisplayState.captionId}-${currentDisplayState.chunkIndex}-${activeTransition}`}
-                    dir={captionDirection}
-                    className={`transition-all drop-shadow-2xl flex flex-wrap justify-center items-center gap-x-2 gap-y-1 text-center ${
-                      TRANSITION_CONFIGS[activeTransition as TransitionType]?.cssClass || ""
-                    }`}
-                    style={{
-                      fontFamily: effectiveFontFamily,
-                      fontSize: `${previewFontSize}px`,
-                      fontWeight: fontWeight,
-                      letterSpacing: `${previewLetterSpacing}px`,
-                      lineHeight: lineHeight,
-                      textAlign: textAlign,
-                      textTransform: textCase as any,
-                      wordBreak: "break-word",
-                      overflowWrap: "anywhere",
-                      direction: captionDirection,
-                      unicodeBidi: "isolate",
-                    }}
-                  >
-                    {currentDisplayState.visibleWords.map((wItem) => {
-                      const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
-                      const isCustomMovedWord = Boolean(wItem.position);
-                      const isSelectedAndInWordMode = positionMode === "word" && wItem.id === selectedWordId;
-
-                      const wFontFamily = wItem.style?.fontFamily || effectiveFontFamily;
-                      const wFontWeight = wItem.style?.fontWeight || fontWeight;
-                      const wTextSize = wItem.style?.textSize
-                        ? videoFrame
-                          ? wItem.style.textSize * (videoFrame.height / 1080)
-                          : wItem.style.textSize
-                        : previewFontSize;
-                      const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
-
-                      if (isCustomMovedWord && !isSelectedAndInWordMode) {
-                        return (
-                          <span key={wItem.id} dir="auto" className="invisible pointer-events-none" style={{ display: "inline-block", unicodeBidi: "isolate" }}>
-                            {wItem.text}
-                          </span>
-                        );
-                      }
-
-                      return (
-                        <span
-                          key={wItem.id}
-                          dir="auto"
-                          className={isSelectedAndInWordMode ? "invisible pointer-events-none" : undefined}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setSelectedWordId(wItem.id);
-                          }}
-                          onMouseDown={(event) => {
-                            if (positionMode === "word") handleDragStart(event, wItem.id);
-                          }}
-                          style={{
-                            fontFamily: wFontFamily,
-                            fontWeight: wFontWeight,
-                            fontSize: `${wTextSize}px`,
-                            color: wColor,
-                            unicodeBidi: "isolate",
-                            transform: isWordActive ? "scale(1.08)" : "scale(1)",
-                            transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
-                            display: "inline-block",
-                            textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
-                          }}
-                        >
-                          {wItem.text}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* RENDER ALL INDIVIDUALLY MOVED WORDS IN WORD MODE */}
-            {videoFrame && currentDisplayState?.visibleWords.map((wItem) => {
-              if (!wItem.position) return null;
-              const isSelectedAndActive = positionMode === "word" && wItem.id === selectedWordId;
-              const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
-
-              const wFontFamily = wItem.style?.fontFamily || effectiveFontFamily;
-              const wFontWeight = wItem.style?.fontWeight || fontWeight;
-              const wTextSize = wItem.style?.textSize
-                ? videoFrame
-                  ? wItem.style.textSize * (videoFrame.height / 1080)
-                  : wItem.style.textSize
-                : previewFontSize;
-              const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
-
-              return (
+                {/* MAIN CAPTION GROUP OVERLAY */}
                 <div
-                  key={`custom-${wItem.id}`}
-                  ref={isSelectedAndActive ? wordOverlayRef : undefined}
-                  dir="auto"
-                  className="absolute z-30 cursor-move select-none p-2"
+                  ref={groupOverlayRef}
+                  dir={captionDirection}
+                  className="absolute z-10 cursor-move select-none pointer-events-auto before:absolute before:-inset-2 before:content-['']"
                   style={{
-                    left: `${videoFrame.left - (previewContainerRef.current?.getBoundingClientRect().left || 0) + (wItem.position.x / 100) * videoFrame.width}px`,
-                    top: `${videoFrame.top - (previewContainerRef.current?.getBoundingClientRect().top || 0) + (wItem.position.y / 100) * videoFrame.height}px`,
+                    left: `${groupDisplayPosition.x}%`,
+                    top: `${groupDisplayPosition.y}%`,
+                    width: "max-content",
                     transform: captionAnchorTransform,
-                    fontFamily: wFontFamily,
-                    fontWeight: wFontWeight,
-                    fontSize: `${wTextSize}px`,
-                    letterSpacing: `${previewLetterSpacing}px`,
-                    lineHeight,
-                    color: wColor,
-                    textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
                     direction: captionDirection,
                     unicodeBidi: "isolate",
                   }}
                   onMouseDown={(event) => {
-                    if (positionMode === "word") handleDragStart(event, wItem.id);
-                  }}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setSelectedWordId(wItem.id);
+                    if (positionMode === "group") handleDragStart(event);
                   }}
                 >
-                  {wItem.text}
+                  {currentDisplayState && (
+                    <div
+                      key={`${currentDisplayState.captionId}-${currentDisplayState.chunkIndex}-${activeTransition}`}
+                      dir={captionDirection}
+                      className={`transition-all drop-shadow-2xl ${
+                        TRANSITION_CONFIGS[activeTransition as TransitionType]?.cssClass || ""
+                      }`}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: captionRowAlignment,
+                        fontFamily: previewFontFamily,
+                        fontSize: `${previewFontSize}px`,
+                        fontWeight: fontWeight,
+                        letterSpacing: `${previewLetterSpacing}px`,
+                        lineHeight: lineHeight,
+                        textAlign: textAlign,
+                        textTransform: textCase as any,
+                        direction: captionDirection,
+                        unicodeBidi: "isolate",
+                      }}
+                    >
+                      {chunkIntoLines(currentDisplayState.visibleWords, wordsPerLine).map((row, rowIndex) => {
+                        // A row's line box is lineHeight x its tallest word, like the export's line pitch.
+                        const rowFontSize = Math.max(...row.map((word) => resolveWordFont(word).fontSize));
+                        return (
+                          <div
+                            key={`${currentDisplayState.chunkIndex}-${rowIndex}`}
+                            style={{ whiteSpace: "nowrap", fontSize: `${rowFontSize}px` }}
+                          >
+                            {row.map((wItem, index) => {
+                              const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
+                              const isCustomMovedWord = Boolean(wItem.position);
+                              const isSelectedAndInWordMode = positionMode === "word" && wItem.id === selectedWordId;
+
+                              const font = resolveWordFont(wItem);
+                              const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
+                              // A real space (not a CSS gap) sized like the preceding word, as in the ASS text.
+                              const previousFont = index > 0 ? resolveWordFont(row[index - 1]) : null;
+                              const spacer = previousFont ? (
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    whiteSpace: "pre",
+                                    fontFamily: previousFont.fontFamily,
+                                    fontWeight: previousFont.fontWeight,
+                                    fontSize: `${previousFont.fontSize}px`,
+                                  }}
+                                >
+                                  {" "}
+                                </span>
+                              ) : null;
+
+                              if (isCustomMovedWord && !isSelectedAndInWordMode) {
+                                return (
+                                  <Fragment key={wItem.id}>
+                                    {spacer}
+                                    <span
+                                      dir="auto"
+                                      className="invisible pointer-events-none"
+                                      style={{
+                                        display: "inline-block",
+                                        unicodeBidi: "isolate",
+                                        fontFamily: font.fontFamily,
+                                        fontWeight: font.fontWeight,
+                                        fontSize: `${font.fontSize}px`,
+                                      }}
+                                    >
+                                      {wItem.text}
+                                    </span>
+                                  </Fragment>
+                                );
+                              }
+
+                              return (
+                                <Fragment key={wItem.id}>
+                                  {spacer}
+                                  <span
+                                    dir="auto"
+                                    className={isSelectedAndInWordMode ? "invisible pointer-events-none" : undefined}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setSelectedWordId(wItem.id);
+                                    }}
+                                    onMouseDown={(event) => {
+                                      if (positionMode === "word") handleDragStart(event, wItem.id);
+                                    }}
+                                    style={{
+                                      fontFamily: font.fontFamily,
+                                      fontWeight: font.fontWeight,
+                                      fontSize: `${font.fontSize}px`,
+                                      color: wColor,
+                                      unicodeBidi: "isolate",
+                                      transform: isWordActive ? "scale(1.08)" : "scale(1)",
+                                      transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
+                                      display: "inline-block",
+                                      textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
+                                    }}
+                                  >
+                                    {wItem.text}
+                                  </span>
+                                </Fragment>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              );
-            })}
+
+                {/* RENDER ALL INDIVIDUALLY MOVED WORDS IN WORD MODE */}
+                {currentDisplayState?.visibleWords.map((wItem) => {
+                  if (!wItem.position) return null;
+                  const isSelectedAndActive = positionMode === "word" && wItem.id === selectedWordId;
+                  const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
+
+                  const font = resolveWordFont(wItem);
+                  const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
+
+                  return (
+                    <div
+                      key={`custom-${wItem.id}`}
+                      ref={isSelectedAndActive ? wordOverlayRef : undefined}
+                      dir="auto"
+                      className="absolute z-30 cursor-move select-none pointer-events-auto before:absolute before:-inset-2 before:content-['']"
+                      style={{
+                        left: `${wItem.position.x}%`,
+                        top: `${wItem.position.y}%`,
+                        width: "max-content",
+                        whiteSpace: "nowrap",
+                        transform: captionAnchorTransform,
+                        fontFamily: font.fontFamily,
+                        fontWeight: font.fontWeight,
+                        fontSize: `${font.fontSize}px`,
+                        letterSpacing: `${previewLetterSpacing}px`,
+                        lineHeight,
+                        color: wColor,
+                        textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
+                        direction: captionDirection,
+                        unicodeBidi: "isolate",
+                      }}
+                      onMouseDown={(event) => {
+                        if (positionMode === "word") handleDragStart(event, wItem.id);
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setSelectedWordId(wItem.id);
+                      }}
+                    >
+                      {wItem.text}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* COMPACT & THIN VIDEO CONTROLLER */}

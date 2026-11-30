@@ -1,0 +1,46 @@
+{
+  "_comment": "Shared by backend (tests/test_video_export_layout.py) and frontend (captionLayout). Both renderers must reproduce every value. Reference frame height is 1080.",
+  "reference_height": 1080,
+  "scale": [
+    {"frame_height": 1080, "expected": 1.0},
+    {"frame_height": 1920, "expected": 1.7777777778},
+    {"frame_height": 720, "expected": 0.6666666667},
+    {"frame_height": 540, "expected": 0.5}
+  ],
+  "line_slices": [
+    {"count": 6, "per_line": 3, "expected": [[0, 3], [3, 6]]},
+    {"count": 7, "per_line": 3, "expected": [[0, 3], [3, 6], [6, 7]]},
+    {"count": 2, "per_line": 5, "expected": [[0, 2]]},
+    {"count": 4, "per_line": 1, "expected": [[0, 1], [1, 2], [2, 3], [3, 4]]},
+    {"count": 0, "per_line": 3, "expected": []}
+  ],
+  "line_centres": [
+    {"pitches": [66, 66], "expected": [-33, 33]},
+    {"pitches": [100, 50], "expected": [-25, 50]},
+    {"pitches": [40], "expected": [0]},
+    {"pitches": [30, 30, 30], "expected": [-30, 0, 30]}
+  ],
+  "line_pitch": [
+    {"text_size": 38, "line_height": 1.1, "frame_height": 1080, "expected": 41.8},
+    {"text_size": 38, "line_height": 1.1, "frame_height": 1920, "expected": 74.3111111111},
+    {"text_size": 60, "line_height": 2.0, "frame_height": 1080, "expected": 120.0}
+  ],
+  "alignment": [
+    {"text_align": "left", "ass_an": 4, "css_translate_x_pct": 0},
+    {"text_align": "center", "ass_an": 5, "css_translate_x_pct": -50},
+    {"text_align": "right", "ass_an": 6, "css_translate_x_pct": -100}
+  ],
+  "display_dimensions": [
+    {"coded": [1920, 1080], "rotation": 0, "expected": [1920, 1080]},
+    {"coded": [1920, 1080], "rotation": 90, "expected": [1080, 1920]},
+    {"coded": [1920, 1080], "rotation": -90, "expected": [1080, 1920]},
+    {"coded": [1920, 1080], "rotation": 270, "expected": [1080, 1920]},
+    {"coded": [1920, 1080], "rotation": 180, "expected": [1920, 1080]},
+    {"coded": [1080, 1080], "rotation": 90, "expected": [1080, 1080]}
+  ],
+  "position_to_frame_px": [
+    {"x_pct": 50, "y_pct": 80, "frame": [1920, 1080], "expected": [960, 864]},
+    {"x_pct": 50, "y_pct": 80, "frame": [1080, 1920], "expected": [540, 1536]},
+    {"x_pct": 25.5, "y_pct": 10, "frame": [1080, 1080], "expected": [275.4, 108]}
+  ]
+}

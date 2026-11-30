@@ -38,6 +38,7 @@ from app.services.font_service import FontValidationError, validate_font
 from app.services.video_export_service import (
     VideoExportError,
     build_ass,
+    prepare_fonts_dir,
     probe_video_dimensions,
     render_captioned_video,
 )
@@ -471,11 +472,33 @@ async def export_captioned_video(
                         update={"font_family": validated.family_name}
                     )
                 video_width, video_height = probe_video_dimensions(source, get_settings().ffprobe_binary)
+                if payload.video_meta and (
+                    payload.video_meta.width != video_width or payload.video_meta.height != video_height
+                ):
+                    # Captions are placed in percent of the frame, so a different size is harmless
+                    # on its own, but it means the editor and the export disagree about the video.
+                    logger.warning(
+                        "Caption export frame size differs from the editor video_id=%s editor=%sx%s export=%sx%s",
+                        video_id,
+                        payload.video_meta.width,
+                        payload.video_meta.height,
+                        video_width,
+                        video_height,
+                    )
+                # Custom font + packaged fonts in one directory, used by BOTH the size calibration
+                # in build_ass and libass (fontsdir) so they read the very same font files.
+                merged_fonts_dir = prepare_fonts_dir(directory, fonts_dir)
                 ass_file = None
                 if payload.captions:
                     ass_file = directory / "captions.ass"
                     ass_file.write_text(
-                        build_ass(payload.captions, export_style, video_width, video_height),
+                        build_ass(
+                            payload.captions,
+                            export_style,
+                            video_width,
+                            video_height,
+                            font_dirs=(merged_fonts_dir,) if merged_fonts_dir else None,
+                        ),
                         encoding="utf-8",
                     )
                 render_captioned_video(
@@ -483,7 +506,7 @@ async def export_captioned_video(
                     ass_file,
                     output,
                     get_settings().ffmpeg_binary,
-                    fonts_dir=fonts_dir,
+                    fonts_dir=merged_fonts_dir or fonts_dir,
                 )
                 upload_file_to_r2(output, export_key)
 

@@ -96,7 +96,16 @@ class CaptionExportStyle(BaseModel):
         "Word Pop",
     ] = "Fade"
 
+class VideoMeta(BaseModel):
+    """Frame size the editor displayed. Diagnostic only: the server re-probes the real file
+    and never uses these numbers to place or size captions."""
+
+    width: int = Field(..., gt=0)
+    height: int = Field(..., gt=0)
+
+
 class CaptionExportRequest(BaseModel):
+    video_meta: VideoMeta | None = None
     captions: list[ExportCaptionSegment]
     style: CaptionExportStyle
 
