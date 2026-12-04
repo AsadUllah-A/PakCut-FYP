@@ -84,14 +84,21 @@ def build_timeline_segments(
                     f"Caption '{caption.id}': word '{word.id}' has no duration "
                     "inside its caption"
                 )
-            words.append(
-                {
-                    "id": word.id,
-                    "word": word.word.strip(),
-                    "start": word_start,
-                    "end": word_end,
-                }
-            )
+            word_data: dict[str, Any] = {
+                "id": word.id,
+                "word": word.word.strip(),
+                "start": word_start,
+                "end": word_end,
+                "line_break_before": word.line_break_before,
+                "line_break_after": word.line_break_after,
+            }
+            for field in ("font_family", "font_weight", "text_size", "color"):
+                value = getattr(word, field)
+                if value is not None:
+                    word_data[field] = value
+            if word.font_asset_id is not None:
+                word_data["font_asset_id"] = str(word.font_asset_id)
+            words.append(word_data)
 
         segments.append(
             {

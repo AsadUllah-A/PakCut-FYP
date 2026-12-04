@@ -45,7 +45,35 @@ conversion rather than silently replacing the transcript with character mapping.
 
 ## Editing and export
 
-The API returns persisted caption segments. The frontend editor changes its local representation. The current worktree includes a caption export endpoint and migration for an export path, but this audit did not execute or verify that feature.
+Completed captions are loaded from the immutable transcript or the user's
+`caption_timeline_edits` overlay. The editor debounces a canonical snapshot to
+`PUT /api/videos/{video_id}/captions/timeline`, serializes requests, and sends
+the server version for optimistic locking. Word IDs, timing, word-level font
+family/weight/size/color, uploaded-font asset IDs, and explicit line-break
+boundaries are stored with each word in the existing JSONB `segments` column.
+Older rows default to inherited styling and no explicit line breaks; no schema
+migration is needed.
+
+The sidebar Split action partitions the selected caption immediately before the
+selected word. The original segment ends at that word's start time, and a new
+segment with its own ID begins at the same boundary. Word IDs, timings, and
+styles are retained; the resulting segments are saved through the same
+versioned timeline snapshot. Splits that would produce an empty or too-short
+segment are rejected.
+
+Word styles and any previously stored explicit line-break boundaries are also
+sent to the caption export endpoint.
+Uploaded font assets referenced by individual words are ownership-checked and
+bundled with the packaged fonts. The ASS renderer applies word-level font
+overrides and continues to honor explicit line-break data from existing
+records. The sidebar Split action creates a segment rather than changing those
+line-break flags.
+
+In the sidebar, a single word click selects it and opens its word actions.
+Double-click starts inline editing; a valid edit updates only that word and
+rebuilds the caption's stored text from its words. Word color, size, and weight
+are saved as per-word overrides in the existing timeline edit snapshot, and
+clearing those overrides restores inherited caption styling.
 
 ## Recovery and gaps
 

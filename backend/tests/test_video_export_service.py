@@ -12,6 +12,7 @@ from app.services.video_export_service import (
     VideoExportError,
     _font_name,
     _render_style,
+    _word_line_indices,
     build_ass,
     probe_video_dimensions,
     render_captioned_video,
@@ -151,6 +152,98 @@ class VideoExportServiceTests(unittest.TestCase):
 
         self.assertEqual(style.words_per_line, 2)
         self.assertEqual(style.words_per_page, 8)
+
+    def test_explicit_word_split_and_word_style_are_rendered(self):
+        words = [
+            ExportCaptionWord(word="آج", start=0, end=0.3),
+            ExportCaptionWord(
+                word="پاکستان",
+                start=0.3,
+                end=0.7,
+                line_break_before=True,
+                line_break_after=True,
+                font_family="Roboto",
+                font_weight=600,
+                text_size=48,
+                color="#123456",
+            ),
+            ExportCaptionWord(word="جا", start=0.7, end=1),
+        ]
+
+        self.assertEqual(_word_line_indices(words, 3, rtl=True), [[1], [0, 2]])
+
+        ass = build_ass(
+            [
+                ExportCaptionSegment(
+                    start=0,
+                    end=1,
+                    text="آج پاکستان جا",
+                    words=words,
+                )
+            ],
+            CaptionExportStyle(caption_direction="rtl", words_per_line=3),
+            1920,
+            1080,
+        )
+
+        self.assertIn(r"\fnRoboto", ass)
+        self.assertIn(r"\b-1", ass)
+        self.assertIn(r"\1c&H563412&", ass)
+        self.assertIn("پاکستان", ass)
+
+    def test_rtl_word_split_places_selected_word_above_remaining_words(self):
+        words = [
+            ExportCaptionWord(
+                word=f"لفظ{index}",
+                start=index / 12,
+                end=(index + 1) / 12,
+            )
+            for index in range(9)
+        ]
+        words.extend(
+            [
+                ExportCaptionWord(word="دل", start=0.75, end=0.83),
+                ExportCaptionWord(word="پہ", start=0.83, end=0.91),
+                ExportCaptionWord(
+                    word="چلے",
+                    start=0.91,
+                    end=1,
+                    line_break_before=True,
+                    line_break_after=True,
+                ),
+            ]
+        )
+        self.assertEqual(
+            _word_line_indices(words, 3, rtl=True),
+            [[0, 1, 2], [3, 4, 5], [6, 7, 8], [11], [9, 10]],
+        )
+
+        ass = build_ass(
+            [
+                ExportCaptionSegment(
+                    start=0,
+                    end=1,
+                    text="لفظوں کے ساتھ دل پہ چلے",
+                    words=words,
+                )
+            ],
+            CaptionExportStyle(
+                caption_direction="rtl", words_per_line=3, words_per_page=12
+            ),
+            1920,
+            1080,
+        )
+        dialogue_lines = [
+            line for line in ass.splitlines() if line.startswith("Dialogue:")
+        ]
+        self.assertEqual(len(dialogue_lines[:5]), 5)
+        self.assertIn("لفظ0", dialogue_lines[0])
+        self.assertIn("لفظ3", dialogue_lines[1])
+        self.assertIn("لفظ6", dialogue_lines[2])
+        self.assertIn("چلے", dialogue_lines[3])
+        self.assertNotIn("دل", dialogue_lines[3])
+        self.assertIn("دل", dialogue_lines[4])
+        self.assertIn("پہ", dialogue_lines[4])
 
     def test_export_style_validates_extended_template_properties(self):
         style = CaptionExportStyle(

@@ -78,6 +78,13 @@ def _response(
                         "word": word["word"],
                         "start": word["start"],
                         "end": word["end"],
+                        "font_family": word.get("font_family"),
+                        "font_weight": word.get("font_weight"),
+                        "text_size": word.get("text_size"),
+                        "color": word.get("color"),
+                        "font_asset_id": word.get("font_asset_id"),
+                        "line_break_before": word.get("line_break_before", False),
+                        "line_break_after": word.get("line_break_after", False),
                     }
                     for word_index, word in enumerate(item.get("words") or [])
                 ],

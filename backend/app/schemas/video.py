@@ -11,10 +11,13 @@ class ExportCaptionWord(BaseModel):
     end: float = Field(..., gt=0)
     position_x: float | None = None
     position_y: float | None = None
-    font_family: str | None = None
-    font_weight: int | None = None
-    text_size: float | None = None
-    color: str | None = None
+    font_family: str | None = Field(None, min_length=1, max_length=128)
+    font_weight: int | None = Field(None, ge=100, le=900)
+    text_size: float | None = Field(None, gt=0, le=300, allow_inf_nan=False)
+    color: str | None = Field(None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    font_asset_id: UUID | None = None
+    line_break_before: bool = False
+    line_break_after: bool = False
 
 
 class ExportCaptionSegment(BaseModel):

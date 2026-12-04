@@ -9,7 +9,8 @@
  *  - (x, y) is the vertical centre of the whole caption block; horizontally it is the
  *    centre / left edge / right edge of the block for text-align center / left / right
  *    (ASS \an5 / \an4 / \an6).
- *  - Lines break only every `wordsPerLine` words. Nothing wraps automatically.
+ *  - Lines break at `wordsPerLine` or explicit persisted word split boundaries.
+ *    Nothing wraps automatically.
  *  - A line box is `lineHeight * tallestWordPx` high (CSS unitless line-height), and the
  *    stacked line boxes are centred on the anchor.
  *
@@ -37,8 +38,94 @@ export function lineSlices(count: number, perLine: number): Array<[number, numbe
   return slices;
 }
 
-export function chunkIntoLines<T>(items: readonly T[], perLine: number): T[][] {
-  return lineSlices(items.length, perLine).map(([start, end]) => items.slice(start, end));
+export function chunkIntoLines<T>(
+  items: readonly T[],
+  perLine: number,
+  breaksBefore?: (item: T, index: number) => boolean
+): T[][] {
+  if (!breaksBefore) {
+    return lineSlices(items.length, perLine).map(([start, end]) => items.slice(start, end));
+  }
+
+  const step = Math.max(1, Math.floor(perLine) || 1);
+  const lines: T[][] = [];
+  let start = 0;
+  while (start < items.length) {
+    let end = start + 1;
+    while (
+      end < items.length &&
+      end - start < step &&
+      !breaksBefore(items[end], end)
+    ) {
+      end += 1;
+    }
+    lines.push(items.slice(start, end));
+    start = end;
+  }
+  return lines;
+}
+
+type CaptionWordBreak = {
+  lineBreakBefore?: boolean;
+  lineBreakAfter?: boolean;
+};
+
+export function chunkCaptionWordsIntoLines<T extends CaptionWordBreak>(
+  words: readonly T[],
+  perLine: number,
+  direction: CaptionDirection
+): T[][] {
+  const step = Math.max(1, Math.floor(perLine) || 1);
+  const lines: T[][] = [];
+
+  const explicitLines = (lineWords: readonly T[]) => {
+    const result: T[][] = [];
+    let line: T[] = [];
+    for (let index = 0; index < lineWords.length; index += 1) {
+      const word = lineWords[index];
+      const previousWord = lineWords[index - 1];
+      if (
+        line.length > 0 &&
+        (word.lineBreakBefore || previousWord?.lineBreakAfter)
+      ) {
+        result.push(line);
+        line = [];
+      }
+      line.push(word);
+      if (word.lineBreakAfter) {
+        result.push(line);
+        line = [];
+      }
+    }
+    if (line.length > 0) result.push(line);
+    return result;
+  };
+
+  for (let start = 0; start < words.length; start += step) {
+    const naturalLine = words.slice(start, start + step);
+    const isolatedWords = naturalLine.filter(
+      (word) => word.lineBreakBefore && word.lineBreakAfter
+    );
+
+    if (isolatedWords.length > 0) {
+      const isolatedIds = new Set(isolatedWords);
+      const remainingWords = naturalLine.filter((word) => !isolatedIds.has(word));
+      const remainingLines = explicitLines(remainingWords);
+
+      if (direction === "rtl") {
+        lines.push(...isolatedWords.map((word) => [word]));
+        lines.push(...remainingLines);
+      } else {
+        lines.push(...remainingLines);
+        lines.push(...isolatedWords.map((word) => [word]));
+      }
+      continue;
+    }
+
+    lines.push(...explicitLines(naturalLine));
+  }
+
+  return lines;
 }
 
 /** Height of one line box: line-height times the tallest word on the line. */

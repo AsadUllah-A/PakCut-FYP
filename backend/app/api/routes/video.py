@@ -435,11 +435,18 @@ async def export_captioned_video(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found or unauthorized.")
     if response.data.get("status") != "uploaded" or not response.data.get("storage_path"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Video upload is not complete.")
-    font_record = (
-        _owned_font_record(str(payload.style.custom_font_id), user_id)
-        if payload.style.custom_font_id
-        else None
-    )
+    font_ids = {
+        str(word.font_asset_id)
+        for caption in payload.captions
+        for word in caption.words
+        if word.font_asset_id
+    }
+    if payload.style.custom_font_id:
+        font_ids.add(str(payload.style.custom_font_id))
+    font_records = {
+        font_id: _owned_font_record(font_id, user_id)
+        for font_id in font_ids
+    }
 
     lock = _export_lock(video_id)
     if not lock.acquire(blocking=False):
@@ -456,21 +463,51 @@ async def export_captioned_video(
                 export_style = payload.style
                 fonts_dir = None
                 download_object_to_file(response.data["storage_path"], source)
-                if font_record:
+                font_families: dict[str, str] = {}
+                if font_records:
                     fonts_dir = directory / "fonts"
                     fonts_dir.mkdir()
-                    font_path = fonts_dir / Path(font_record["storage_key"]).name
-                    download_font_to_file(font_record["storage_key"], font_path)
-                    validated = validate_font(
-                        font_record["display_name"],
-                        font_path.read_bytes(),
-                        font_record["mime_type"],
+                    for font_id, font_record in font_records.items():
+                        suffix = Path(font_record["storage_key"]).suffix
+                        font_path = fonts_dir / f"{font_id}{suffix}"
+                        download_font_to_file(font_record["storage_key"], font_path)
+                        validated = validate_font(
+                            font_record["display_name"],
+                            font_path.read_bytes(),
+                            font_record["mime_type"],
+                        )
+                        if validated.family_name != font_record["family_name"]:
+                            raise VideoExportError(
+                                "Stored font metadata does not match the font file."
+                            )
+                        font_families[font_id] = validated.family_name
+                    if payload.style.custom_font_id:
+                        export_style = payload.style.model_copy(
+                            update={
+                                "font_family": font_families[
+                                    str(payload.style.custom_font_id)
+                                ]
+                            }
+                        )
+                export_captions = [
+                    caption.model_copy(
+                        update={
+                            "words": [
+                                word.model_copy(
+                                    update={
+                                        "font_family": font_families[
+                                            str(word.font_asset_id)
+                                        ]
+                                    }
+                                )
+                                if word.font_asset_id
+                                else word
+                                for word in caption.words
+                            ]
+                        }
                     )
-                    if validated.family_name != font_record["family_name"]:
-                        raise VideoExportError("Stored font metadata does not match the font file.")
-                    export_style = payload.style.model_copy(
-                        update={"font_family": validated.family_name}
-                    )
+                    for caption in payload.captions
+                ]
                 video_width, video_height = probe_video_dimensions(source, get_settings().ffprobe_binary)
                 if payload.video_meta and (
                     payload.video_meta.width != video_width or payload.video_meta.height != video_height
@@ -493,7 +530,7 @@ async def export_captioned_video(
                     ass_file = directory / "captions.ass"
                     ass_file.write_text(
                         build_ass(
-                            payload.captions,
+                            export_captions,
                             export_style,
                             video_width,
                             video_height,

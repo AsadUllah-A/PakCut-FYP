@@ -17,7 +17,21 @@ export const MIN_CAPTION_DURATION = 0.1;
 export const MIN_WORD_DURATION = 0.02;
 const EPSILON = 0.0005;
 
-export type TimedWord = { id: string; text: string; start: number; end: number };
+export type TimedWord = {
+  id: string;
+  text: string;
+  start: number;
+  end: number;
+  lineBreakBefore?: boolean;
+  lineBreakAfter?: boolean;
+  style?: {
+    fontFamily?: string;
+    fontWeight?: number;
+    textSize?: number;
+    color?: string;
+    fontAssetId?: string;
+  };
+};
 export type TimedCaption = {
   id: string;
   text: string;
@@ -39,6 +53,9 @@ export type TimingBounds = {
 };
 
 export type TimingResult<T> = { caption: T; clampedBy: ClampReason | null };
+export type CaptionSplitResult<T> =
+  | { ok: true; captions: T[]; createdCaption: T }
+  | { ok: false; error: string };
 
 export const roundTime = (value: number): number => Math.round(value * 1000) / 1000;
 
@@ -50,6 +67,79 @@ const clamp = (value: number, lower: number, upper: number): number =>
 
 export function sortCaptions<T extends TimedCaption>(captions: readonly T[]): T[] {
   return [...captions].sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+/** Split a caption immediately before a selected word without changing word timings. */
+export function splitCaptionAtWord<T extends TimedCaption>(
+  captions: readonly T[],
+  captionId: string,
+  wordId: string,
+  newCaptionId: string
+): CaptionSplitResult<T> {
+  const caption = captions.find((item) => item.id === captionId);
+  if (!caption) return { ok: false, error: "The selected caption no longer exists." };
+  if (!newCaptionId || captions.some((item) => item.id === newCaptionId)) {
+    return { ok: false, error: "A unique caption ID could not be created." };
+  }
+
+  const splitIndex = caption.words.findIndex((word) => word.id === wordId);
+  if (splitIndex < 0) return { ok: false, error: "The selected word no longer exists." };
+  if (splitIndex === 0) {
+    return {
+      ok: false,
+      error: "To split near the beginning, select the second word or a later word.",
+    };
+  }
+
+  const splitWord = caption.words[splitIndex];
+  const beforeWords = caption.words.slice(0, splitIndex);
+  const afterWords = caption.words.slice(splitIndex);
+  const splitTime = splitWord.start;
+
+  if (
+    !Number.isFinite(splitTime) ||
+    splitTime <= caption.start ||
+    splitTime >= caption.end ||
+    splitTime - caption.start < MIN_CAPTION_DURATION ||
+    caption.end - splitTime < MIN_CAPTION_DURATION
+  ) {
+    return {
+      ok: false,
+      error: "This split would create a caption shorter than the minimum duration.",
+    };
+  }
+  if (
+    beforeWords.some((word) => word.end > splitTime) ||
+    afterWords.some((word) => word.start < splitTime || word.end > caption.end)
+  ) {
+    return {
+      ok: false,
+      error: "The word timings overlap the split point, so the caption cannot be split safely.",
+    };
+  }
+
+  const originalCaption = {
+    ...caption,
+    end: splitTime,
+    text: beforeWords.map((word) => word.text).join(" "),
+    words: beforeWords,
+  };
+  const createdCaption = {
+    ...caption,
+    id: newCaptionId,
+    start: splitTime,
+    text: afterWords.map((word) => word.text).join(" "),
+    words: afterWords,
+  };
+  const nextCaptions = captions.flatMap((item) =>
+    item.id === captionId ? [originalCaption, createdCaption] : [item]
+  );
+
+  return {
+    ok: true,
+    captions: sortCaptions(nextCaptions),
+    createdCaption,
+  };
 }
 
 /**
@@ -321,7 +411,19 @@ export type CaptionSegmentSnapshot = {
   start: number;
   end: number;
   text: string;
-  words: Array<{ id: string; word: string; start: number; end: number }>;
+  words: Array<{
+    id: string;
+    word: string;
+    start: number;
+    end: number;
+    line_break_before: boolean;
+    line_break_after: boolean;
+    font_family?: string;
+    font_weight?: number;
+    text_size?: number;
+    color?: string;
+    font_asset_id?: string;
+  }>;
 };
 
 /**
@@ -341,7 +443,19 @@ export function buildSegmentSnapshot(captions: readonly TimedCaption[]): Caption
         const wordStart = clamp(roundTime(word.start), start, end);
         const wordEnd = clamp(roundTime(word.end), start, end);
         if (text && wordEnd > wordStart) {
-          words.push({ id: word.id, word: text, start: wordStart, end: wordEnd });
+          words.push({
+            id: word.id,
+            word: text,
+            start: wordStart,
+            end: wordEnd,
+            line_break_before: word.lineBreakBefore ?? false,
+            line_break_after: word.lineBreakAfter ?? false,
+            ...(word.style?.fontFamily ? { font_family: word.style.fontFamily } : {}),
+            ...(word.style?.fontWeight !== undefined ? { font_weight: word.style.fontWeight } : {}),
+            ...(word.style?.textSize !== undefined ? { text_size: word.style.textSize } : {}),
+            ...(word.style?.color ? { color: word.style.color } : {}),
+            ...(word.style?.fontAssetId ? { font_asset_id: word.style.fontAssetId } : {}),
+          });
         }
       }
       return { id: caption.id, start, end, text: caption.text.trim(), words };

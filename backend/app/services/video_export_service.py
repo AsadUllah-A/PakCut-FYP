@@ -73,7 +73,7 @@ _ASS_ENCODING_AUTO_BIDI = -1
 #     1080-pixel-high frame and scaled by frame_height / 1080.
 #   * (x, y) is the centre of the caption block vertically; horizontally it is the
 #     centre / left edge / right edge depending on text_align (ASS \an5 / \an4 / \an6).
-#   * Lines break only every ``words_per_line`` words - never automatically.
+#   * Lines break at ``words_per_line`` or a persisted per-word split boundary.
 #   * Consecutive lines are ``line_height * font_px`` apart (CSS unitless line-height).
 #     libass has no line-spacing control, so every line is its own Dialogue event.
 #
@@ -103,10 +103,56 @@ def _num(value: float) -> str:
     return "0" if text in {"", "-0"} else text
 
 
-def _line_slices(count: int, per_line: int) -> list[tuple[int, int]]:
-    """Half-open index ranges of each line when ``count`` items break every ``per_line``."""
+def _word_line_indices(
+    words: Sequence[ExportCaptionWord],
+    per_line: int,
+    *,
+    rtl: bool = False,
+) -> list[list[int]]:
+    """Split at configured line length and persisted per-word split boundaries."""
     step = max(1, per_line)
-    return [(start, min(start + step, count)) for start in range(0, count, step)]
+    lines: list[list[int]] = []
+
+    def append_explicit_lines(indices: Sequence[int]) -> list[list[int]]:
+        explicit_lines: list[list[int]] = []
+        line: list[int] = []
+        for index in indices:
+            if line and (
+                words[index].line_break_before
+                or words[line[-1]].line_break_after
+            ):
+                explicit_lines.append(line)
+                line = []
+            line.append(index)
+            if words[index].line_break_after:
+                explicit_lines.append(line)
+                line = []
+        if line:
+            explicit_lines.append(line)
+        return explicit_lines
+
+    for start in range(0, len(words), step):
+        natural_indices = list(range(start, min(start + step, len(words))))
+        isolated_indices = [
+            index
+            for index in natural_indices
+            if words[index].line_break_before and words[index].line_break_after
+        ]
+        if isolated_indices:
+            isolated_set = set(isolated_indices)
+            remaining_indices = [
+                index for index in natural_indices if index not in isolated_set
+            ]
+            remaining_lines = append_explicit_lines(remaining_indices)
+            isolated_lines = [[index] for index in isolated_indices]
+            lines.extend(
+                isolated_lines + remaining_lines
+                if rtl
+                else remaining_lines + isolated_lines
+            )
+        else:
+            lines.extend(append_explicit_lines(natural_indices))
+    return lines
 
 
 def _line_centres(pitches: Sequence[float]) -> list[float]:
@@ -577,16 +623,25 @@ def build_ass(
         if words:
             for chunk_start in range(0, len(words), segment_style.words_per_page):
                 chunk = words[chunk_start : chunk_start + segment_style.words_per_page]
-                slices = _line_slices(len(chunk), segment_style.words_per_line)
+                is_rtl = _caption_direction(
+                    segment_style, " ".join(w.word for w in chunk)
+                ) == "rtl"
+                line_indices = _word_line_indices(
+                    chunk, segment_style.words_per_line, rtl=is_rtl
+                )
                 layout_scales = [
                     _layout_emphasis(segment_style.word_layout, index, len(chunk), segment_style.font_weight)[0]
                     for index in range(len(chunk))
                 ]
                 line_pitches = [
-                    _line_pitch(chunk[a:b], layout_scales[a:b], segment_style, scale_factor)
-                    for a, b in slices
+                    _line_pitch(
+                        [chunk[index] for index in line],
+                        [layout_scales[index] for index in line],
+                        segment_style,
+                        scale_factor,
+                    )
+                    for line in line_indices
                 ]
-                is_rtl = _caption_direction(segment_style, " ".join(w.word for w in chunk)) == "rtl"
                 line_mark = _direction_mark(is_rtl)
 
                 for active_index, active_word in enumerate(chunk):
@@ -603,7 +658,10 @@ def build_ass(
                         )
                         for index, w in enumerate(chunk)
                     ]
-                    line_texts = [line_mark + " ".join(highlighted[a:b]) for a, b in slices]
+                    line_texts = [
+                        line_mark + " ".join(highlighted[index] for index in line)
+                        for line in line_indices
+                    ]
                     shadow_lines = None
                     if segment_style.text_shadow:
                         shadow_words = [
@@ -620,7 +678,10 @@ def build_ass(
                             )
                             for index, w in enumerate(chunk)
                         ]
-                        shadow_lines = [line_mark + " ".join(shadow_words[a:b]) for a, b in slices]
+                        shadow_lines = [
+                            line_mark + " ".join(shadow_words[index] for index in line)
+                            for line in line_indices
+                        ]
                     # Staggered keeps inline shaping and spacing; its frontend vertical
                     # offsets are unsupported by a single ASS event.
 

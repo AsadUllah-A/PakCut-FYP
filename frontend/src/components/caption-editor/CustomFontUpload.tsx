@@ -19,6 +19,7 @@ type FontAssetListResponse = {
 
 type CustomFontUploadProps = {
   selectedFontId: string | null;
+  requiredFontIds?: string[];
   onSelect: (font: FontAsset | null) => void;
 };
 
@@ -38,6 +39,7 @@ function getErrorMessage(error: unknown, fallback: string) {
 
 export default function CustomFontUpload({
   selectedFontId,
+  requiredFontIds = [],
   onSelect,
 }: CustomFontUploadProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -84,17 +86,25 @@ export default function CustomFontUpload({
       const response = await apiFetch<FontAssetListResponse>("/api/videos/fonts");
       setFonts(response.fonts);
       const selected = response.fonts.find((font) => font.id === selectedFontId);
-      if (selected) {
-        await loadFont(selected);
-      } else if (selectedFontId) {
+      if (selectedFontId && !selected) {
         onSelect(null);
       }
+      const required = response.fonts.filter(
+        (font) => font.id === selectedFontId || requiredFontIds.includes(font.id)
+      );
+      const missingRequired = requiredFontIds.some(
+        (fontId) => !response.fonts.some((font) => font.id === fontId)
+      );
+      if (missingRequired) {
+        setError("A saved word style uses an uploaded font that is no longer available.");
+      }
+      await Promise.all(required.map(loadFont));
     } catch (loadError) {
       setError(getErrorMessage(loadError, "Uploaded fonts could not be loaded."));
     } finally {
       setIsLoading(false);
     }
-  }, [loadFont, onSelect, selectedFontId]);
+  }, [loadFont, onSelect, requiredFontIds, selectedFontId]);
 
   useEffect(() => {
     void loadFonts();

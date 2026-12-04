@@ -88,6 +88,55 @@ class CaptionApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.captions[0].words[0].start, 0.25)
         self.assertEqual(response.captions[0].words[0].end, 1.25)
 
+    def test_response_restores_word_style_and_split_state(self):
+        response = _response(
+            {
+                "id": "job-1",
+                "video_id": "video-1",
+                "status": "completed",
+                "method": "direct",
+                "model_name": "medium",
+                "device": "cpu",
+                "compute_type": "int8",
+                "attempts": 1,
+                "created_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc),
+            },
+            [
+                {
+                    "start": 0,
+                    "end": 1,
+                    "text": "آج پاکستان",
+                    "words": [
+                        {
+                            "id": "word-1",
+                            "word": "پاکستان",
+                            "start": 0,
+                            "end": 1,
+                            "font_family": "Noto Sans Arabic",
+                            "font_weight": 600,
+                            "text_size": 48,
+                            "color": "#12abef",
+                            "font_asset_id": "00000000-0000-0000-0000-000000000001",
+                            "line_break_before": True,
+                            "line_break_after": True,
+                        }
+                    ],
+                }
+            ],
+        )
+
+        word = response.captions[0].words[0]
+        self.assertEqual(word.font_family, "Noto Sans Arabic")
+        self.assertEqual(word.font_weight, 600)
+        self.assertEqual(word.text_size, 48)
+        self.assertEqual(word.color, "#12abef")
+        self.assertEqual(
+            str(word.font_asset_id), "00000000-0000-0000-0000-000000000001"
+        )
+        self.assertTrue(word.line_break_before)
+        self.assertTrue(word.line_break_after)
+
 
 if __name__ == "__main__":
     unittest.main()
