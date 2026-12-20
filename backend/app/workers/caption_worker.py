@@ -11,6 +11,11 @@ from tempfile import TemporaryDirectory
 from app.core.config import get_settings
 from app.core.caption_options import SpeakingLanguage
 from app.services.caption_repository import CaptionJobRepository
+from app.services.caption_enrichment import (
+    CaptionEnrichmentInput,
+    enrich_captions,
+)
+from app.services.caption_enrichment_repository import CaptionEnrichmentRepository
 from app.services.caption_service import (
     CaptionCancelledError,
     CaptionProcessingError,
@@ -58,6 +63,95 @@ def _run_lease_heartbeat(
                 job_id,
                 worker_id,
             )
+
+
+def _run_enrichment_lease_heartbeat(
+    repository: CaptionEnrichmentRepository,
+    job_id: str,
+    worker_id: str,
+    lease_seconds: int,
+    stop_event: threading.Event,
+) -> None:
+    interval = _lease_heartbeat_interval(lease_seconds)
+    while not stop_event.wait(interval):
+        try:
+            repository.renew_lease(job_id, worker_id, lease_seconds)
+        except Exception:
+            logger.exception(
+                "Caption enrichment lease heartbeat failed job_id=%s worker_id=%s",
+                job_id,
+                worker_id,
+            )
+
+
+def process_enrichment_job(
+    job: dict,
+    repository: CaptionEnrichmentRepository,
+) -> None:
+    job_id = job["id"]
+    worker_id = job["worker_id"]
+    settings = get_settings()
+    heartbeat_stop = threading.Event()
+    heartbeat_thread = threading.Thread(
+        target=_run_enrichment_lease_heartbeat,
+        args=(
+            repository,
+            job_id,
+            worker_id,
+            settings.caption_worker_lease_seconds,
+            heartbeat_stop,
+        ),
+        name=f"caption-enrichment-lease-{job_id}",
+        daemon=True,
+    )
+    heartbeat_thread.start()
+    try:
+        raw_captions = job.get("captions")
+        if not isinstance(raw_captions, list):
+            raise ValueError("Caption enrichment job has invalid caption input")
+        captions = [
+            CaptionEnrichmentInput(
+                id=str(item["id"]),
+                text=str(item["text"]),
+            )
+            for item in raw_captions
+            if isinstance(item, dict)
+            and isinstance(item.get("id"), str)
+            and isinstance(item.get("text"), str)
+            and item.get("text", "").strip()
+        ]
+        if len(captions) != len(raw_captions):
+            raise ValueError("Caption enrichment job contains invalid captions")
+        results = enrich_captions(captions)
+        repository.apply_results(
+            job_id,
+            worker_id,
+            [
+                {
+                    "id": item.id,
+                    "source_text": item.source_text,
+                    "roman_text": item.roman_text,
+                    "urdu_text": item.urdu_text,
+                    "emphasis": item.emphasis,
+                }
+                for item in results
+            ],
+        )
+        logger.info(
+            "Caption enrichment completed job_id=%s captions=%d",
+            job_id,
+            len(results),
+        )
+    except Exception:
+        logger.exception("Caption enrichment failed job_id=%s", job_id)
+        repository.fail(
+            job_id,
+            worker_id,
+            "Caption enrichment failed. Please retry.",
+        )
+    finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=2)
 
 
 def process_job(job: dict, repository: CaptionJobRepository) -> None:
@@ -242,6 +336,7 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
     settings = get_settings()
     stop_event = stop_event or threading.Event()
     repository = CaptionJobRepository(supabase)
+    enrichment_repository = CaptionEnrichmentRepository(supabase)
     worker_id = _worker_id()
     logger.info(
         "Caption worker started worker_id=%s poll_seconds=%s lease_seconds=%s",
@@ -272,6 +367,34 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
                 logger.exception(
                     "Caption worker job execution failed job_id=%s worker_id=%s",
                     job["id"],
+                    worker_id,
+                )
+                stop_event.wait(settings.caption_worker_poll_seconds)
+            continue
+        try:
+            enrichment_job = enrichment_repository.claim_next(
+                worker_id,
+                settings.caption_worker_lease_seconds,
+            )
+        except Exception:
+            logger.exception(
+                "Caption worker failed to claim an enrichment job worker_id=%s",
+                worker_id,
+            )
+            stop_event.wait(settings.caption_worker_poll_seconds)
+            continue
+        if enrichment_job:
+            logger.info(
+                "Caption enrichment job claim result claimed=true job_id=%s worker_id=%s",
+                enrichment_job.get("id"),
+                worker_id,
+            )
+            try:
+                process_enrichment_job(enrichment_job, enrichment_repository)
+            except Exception:
+                logger.exception(
+                    "Caption enrichment job execution failed job_id=%s worker_id=%s",
+                    enrichment_job["id"],
                     worker_id,
                 )
                 stop_event.wait(settings.caption_worker_poll_seconds)

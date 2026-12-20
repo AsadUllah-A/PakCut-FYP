@@ -2,10 +2,10 @@
  * Caption layout contract - the single set of rules the editor preview and the exported
  * video (ASS/libass, backend/app/services/video_export_service.py) must both follow.
  *
- *  - Positions are percentages (0-100) of the *displayed video frame* (not of the
- *    letterboxed preview container, not of CSS pixels, not of the source resolution).
- *  - Font size, letter spacing and outline are authored in "reference pixels" of a
- *    1080-pixel-high frame and scaled by frameHeight / 1080.
+ *  - Persisted/API positions remain percentages for backward compatibility. Each renderer
+ *    converts them to pixels on the rotation-corrected displayed-video stage before drawing.
+ *  - Font size, letter spacing and outline are authored in reference pixels of a
+ *    1080-pixel-high frame and scaled by videoHeight / 1080.
  *  - (x, y) is the vertical centre of the whole caption block; horizontally it is the
  *    centre / left edge / right edge of the block for text-align center / left / right
  *    (ASS \an5 / \an4 / \an6).
@@ -22,10 +22,31 @@ export const LAYOUT_REFERENCE_HEIGHT = 1080;
 
 export type CaptionTextAlign = "left" | "center" | "right";
 export type CaptionDirection = "ltr" | "rtl";
+export type CaptionWordLayout =
+  | "uniform"
+  | "center-pop"
+  | "first-pop"
+  | "last-pop"
+  | "alternate-color"
+  | "staggered";
+
+export function resolveCaptionDirection(
+  captionLanguage: string | null,
+  method: string | null
+): CaptionDirection {
+  if (captionLanguage === "urdu") return "rtl";
+  if (captionLanguage === "english" || captionLanguage === "roman_urdu") return "ltr";
+  return method === "direct" ? "rtl" : "ltr";
+}
 
 /** Factor that converts reference pixels to real pixels of a frame `frameHeight` high. */
 export function layoutScale(frameHeight: number): number {
   return frameHeight / LAYOUT_REFERENCE_HEIGHT;
+}
+
+/** Authored CSS em-size in reference pixels -> CSS em-size on a video-pixel stage. */
+export function referenceFontSizeToVideoPx(fontSize: number, videoHeight: number): number {
+  return fontSize * layoutScale(videoHeight);
 }
 
 /** Half-open [start, end) index ranges of each line when `count` items break every `perLine`. */
@@ -36,6 +57,48 @@ export function lineSlices(count: number, perLine: number): Array<[number, numbe
     slices.push([start, Math.min(start + step, count)]);
   }
   return slices;
+}
+
+/** Lines-per-screen choices offered in the caption tools. */
+export const LINES_PER_SCREEN_OPTIONS = [1, 2, 3] as const;
+export type LinesPerScreen = (typeof LINES_PER_SCREEN_OPTIONS)[number];
+export const DEFAULT_LINES_PER_SCREEN: LinesPerScreen = 2;
+
+const clampLines = (lines: number): LinesPerScreen => {
+  const whole = Math.floor(Number.isFinite(lines) ? lines : DEFAULT_LINES_PER_SCREEN);
+  return Math.min(3, Math.max(1, whole)) as LinesPerScreen;
+};
+
+/** Words on each line when a screen of `wordsPerPage` words is split into `lines` lines. */
+export function wordsPerLineForLines(wordsPerPage: number, lines: number): number {
+  const page = Math.max(1, Math.floor(wordsPerPage) || 1);
+  return Math.max(1, Math.ceil(page / clampLines(lines)));
+}
+
+/** How many lines a full screen really occupies when lines break every `wordsPerLine` words. */
+export function linesOnScreen(wordsPerPage: number, wordsPerLine: number): number {
+  const page = Math.max(1, Math.floor(wordsPerPage) || 1);
+  const step = Math.max(1, Math.floor(wordsPerLine) || 1);
+  return Math.ceil(page / step);
+}
+
+/** Whether a full screen of `wordsPerPage` words can be laid out on exactly `lines` lines. */
+export function canFillLines(wordsPerPage: number, lines: number): boolean {
+  const wanted = clampLines(lines);
+  return linesOnScreen(wordsPerPage, wordsPerLineForLines(wordsPerPage, wanted)) === wanted;
+}
+
+/** Largest line count <= `requested` that a screen of `wordsPerPage` words can really fill. */
+export function resolveLinesPerScreen(wordsPerPage: number, requested: number): LinesPerScreen {
+  for (let lines = clampLines(requested); lines > 1; lines -= 1) {
+    if (canFillLines(wordsPerPage, lines)) return lines as LinesPerScreen;
+  }
+  return 1;
+}
+
+/** Lines that best reproduce an older "words per line" value (saved styles, templates). */
+export function linesForWordsPerLine(wordsPerPage: number, wordsPerLine: number): LinesPerScreen {
+  return resolveLinesPerScreen(wordsPerPage, linesOnScreen(wordsPerPage, wordsPerLine));
 }
 
 export function chunkIntoLines<T>(
@@ -128,6 +191,57 @@ export function chunkCaptionWordsIntoLines<T extends CaptionWordBreak>(
   return lines;
 }
 
+/** Per-word visual emphasis shared with the export's word-layout rules. */
+export function wordLayoutStyle(
+  layout: CaptionWordLayout,
+  index: number,
+  count: number,
+  weight: number
+): { scale: number; weight: number; emphasisColor: boolean } {
+  if ((layout === "center-pop" && index === Math.floor(count / 2)) ||
+      (layout === "first-pop" && index === 0) ||
+      (layout === "last-pop" && index === count - 1)) {
+    return { scale: 1.4, weight: 900, emphasisColor: true };
+  }
+  if (layout === "alternate-color" && index === Math.floor(count / 2)) {
+    return { scale: 1.2, weight: 900, emphasisColor: false };
+  }
+  if (layout === "staggered") {
+    return index % 2 === 0
+      ? { scale: 1.2, weight: 900, emphasisColor: false }
+      : { scale: 0.85, weight, emphasisColor: false };
+  }
+  return { scale: 1, weight, emphasisColor: false };
+}
+
+/** Wrap only between words and horizontally fit each resulting line. */
+export function wrapAndFitText(
+  text: string,
+  maxWidth: number,
+  measureText: (line: string) => number
+): Array<{ text: string; scaleX: number }> {
+  const words = text.split(/\s+/u).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (current && measureText(candidate) > maxWidth) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) lines.push(current);
+
+  return lines.map((line) => {
+    const width = measureText(line);
+    return { text: line, scaleX: width > 0 ? Math.min(1, maxWidth / width) : 1 };
+  });
+}
+
 /** Height of one line box: line-height times the tallest word on the line. */
 export function linePitch(wordSizesPx: readonly number[], lineHeight: number): number {
   return lineHeight * Math.max(0, ...wordSizesPx);
@@ -178,18 +292,45 @@ export function percentToFramePx(
   };
 }
 
+/** Pointer coordinates in the rendered frame -> pixel coordinates on the video stage. */
+export function screenToVideoPx(
+  clientX: number,
+  clientY: number,
+  frameRect: Pick<DOMRect, "left" | "top" | "width" | "height">,
+  frameWidth: number,
+  frameHeight: number
+): { x: number; y: number } {
+  if (
+    frameRect.width <= 0 ||
+    frameRect.height <= 0 ||
+    frameWidth <= 0 ||
+    frameHeight <= 0
+  ) {
+    throw new RangeError("Rendered and video frame dimensions must be positive.");
+  }
+  return {
+    x: ((clientX - frameRect.left) / frameRect.width) * frameWidth,
+    y: ((clientY - frameRect.top) / frameRect.height) * frameHeight,
+  };
+}
+
 /**
  * Font the export draws RTL captions with when the user left the default sans-serif.
- * (backend `_render_style`: RTL + sans-serif/Arial -> Noto Sans Arabic). The app must load
- * this font for the preview to match; otherwise the browser falls back to `sans-serif`.
+ * (backend `_render_style`: RTL + sans-serif/Arial -> Noto Sans Arabic). Return a bare family
+ * name because callers embed it in a quoted canvas font shorthand.
  */
 export const RTL_DEFAULT_FONT = "Noto Sans Arabic";
-const RTL_SWAPPED_FONTS: ReadonlySet<string> = new Set(["sans-serif", "Arial", "Arial Bold"]);
+const RTL_SWAPPED_FONTS: ReadonlySet<string> = new Set([
+  "sans-serif",
+  "Arial",
+  "Arial Bold",
+  "Arial Black",
+]);
 
 /** Style-level font family exactly as the export will resolve it. */
 export function resolveCaptionFontFamily(fontFamily: string, direction: CaptionDirection): string {
   if (direction === "rtl" && RTL_SWAPPED_FONTS.has(fontFamily)) {
-    return `"${RTL_DEFAULT_FONT}", sans-serif`;
+    return RTL_DEFAULT_FONT;
   }
   return fontFamily;
 }
@@ -197,4 +338,86 @@ export function resolveCaptionFontFamily(fontFamily: string, direction: CaptionD
 /** The exact family name the export swaps to (for contract tests). */
 export function exportFontFamily(fontFamily: string, direction: CaptionDirection): string {
   return direction === "rtl" && RTL_SWAPPED_FONTS.has(fontFamily) ? RTL_DEFAULT_FONT : fontFamily;
+}
+
+export type TimedWordAnchor = {
+  id: string;
+  text: string;
+  start?: number;
+  end?: number;
+};
+
+export function chunkTimedWordsByPage<T extends Pick<TimedWordAnchor, "id">>(
+  words: readonly T[],
+  wordsPerPage: number
+): T[][] {
+  const pageSize = Math.max(1, Math.floor(wordsPerPage) || 1);
+  const chunks: T[][] = [];
+  for (let start = 0; start < words.length; start += pageSize) {
+    chunks.push(words.slice(start, start + pageSize));
+  }
+  return chunks;
+}
+
+/** Match Urdu whitespace tokens to timed words by order; never invent a partial mapping. */
+export function alignCaptionTokensToWords(
+  text: string | null | undefined,
+  words: readonly TimedWordAnchor[]
+): Array<{ wordId: string; text: string }> | null {
+  const tokens = text?.trim().split(/\s+/u).filter(Boolean) ?? [];
+  if (tokens.length !== words.length) return null;
+  return words.map((word, index) => ({ wordId: word.id, text: tokens[index] }));
+}
+
+/** Resolve an auto-detected Roman emphasis to a timed word without guessing across count mismatches. */
+export function resolveAutoEmphasisAnchorWordId(
+  emphasis: string | null | undefined,
+  romanText: string | null | undefined,
+  words: readonly TimedWordAnchor[]
+): string | null {
+  if (!emphasis || !romanText || words.length === 0) return null;
+  const target = emphasis.normalize("NFKC").toLocaleLowerCase();
+  const directMatch = words.find(
+    (word) => word.text.normalize("NFKC").toLocaleLowerCase() === target
+  );
+  if (directMatch) return directMatch.id;
+
+  const tokens = romanText.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const emphasisIndex = tokens.findIndex(
+    (token) => token.normalize("NFKC").toLocaleLowerCase() === target
+  );
+  return emphasisIndex >= 0 && tokens.length === words.length
+    ? words[emphasisIndex]?.id ?? null
+    : null;
+}
+
+export function resolveEmphasisEditAnchorWordId(
+  existingAnchorWordId: string | null | undefined,
+  emphasis: string | null | undefined,
+  romanText: string | null | undefined,
+  words: readonly TimedWordAnchor[]
+): string | null {
+  return existingAnchorWordId ?? resolveAutoEmphasisAnchorWordId(emphasis, romanText, words);
+}
+
+export function emphasisAnchorIsInChunk(
+  anchorWordId: string | null | undefined,
+  chunkWords: readonly Pick<TimedWordAnchor, "id" | "start" | "end">[],
+  anchorTime?: number | null
+): boolean {
+  if (anchorWordId) return chunkWords.some((word) => word.id === anchorWordId);
+  return (
+    typeof anchorTime === "number" &&
+    chunkWords.some(
+      (word) =>
+        typeof word.start === "number" &&
+        typeof word.end === "number" &&
+        word.start <= anchorTime &&
+        anchorTime < word.end
+    )
+  );
+}
+
+export function emphasisFontFamily(text: string): "Anton" | "Noto Nastaliq Urdu" {
+  return /\p{Script=Arabic}/u.test(text) ? "Noto Nastaliq Urdu" : "Anton";
 }

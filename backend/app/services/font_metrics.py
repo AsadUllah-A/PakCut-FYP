@@ -20,11 +20,16 @@ from pathlib import Path
 from typing import Iterable
 
 from fontTools.ttLib import TTCollection, TTFont
+import uharfbuzz as hb
 
 logger = logging.getLogger(__name__)
 
 _FONT_SUFFIXES = frozenset({".ttf", ".otf", ".ttc", ".otc"})
 _COLLECTION_SUFFIXES = frozenset({".ttc", ".otc"})
+_MEASUREMENT_FONT_FILES = {
+    "Anton": "Anton.ttf",
+    "Noto Nastaliq Urdu": "NotoNastaliqUrdu.ttf",
+}
 # name table IDs: 1 = family, 4 = full name, 16 = typographic family
 _NAME_IDS = frozenset({1, 4, 16})
 _REGULAR_WEIGHT = 400
@@ -37,6 +42,7 @@ class FontFace:
     weight: int
     italic: bool
     cell_height_ratio: float
+    path: Path
 
 
 def _system_font_dirs() -> tuple[Path, ...]:
@@ -61,7 +67,7 @@ def _cell_height_ratio(font: TTFont) -> float:
     return (hhea.ascent - hhea.descent) / units_per_em
 
 
-def _face_from_font(font: TTFont) -> FontFace:
+def _face_from_font(font: TTFont, path: Path) -> FontFace:
     names: set[str] = set()
     for record in font["name"].names:
         if record.nameID in _NAME_IDS:
@@ -72,7 +78,7 @@ def _face_from_font(font: TTFont) -> FontFace:
     os2 = font["OS/2"] if "OS/2" in font else None
     weight = int(os2.usWeightClass) if os2 is not None else _REGULAR_WEIGHT
     italic = bool(os2.fsSelection & 1) if os2 is not None else bool(font["head"].macStyle & 2)
-    return FontFace(frozenset(names), weight, italic, _cell_height_ratio(font))
+    return FontFace(frozenset(names), weight, italic, _cell_height_ratio(font), path)
 
 
 def _read_faces(path: Path) -> list[FontFace]:
@@ -82,7 +88,7 @@ def _read_faces(path: Path) -> list[FontFace]:
             fonts = list(TTCollection(str(path), lazy=True).fonts)
         else:
             fonts = [TTFont(str(path), lazy=True)]
-        return [_face_from_font(font) for font in fonts]
+        return [_face_from_font(font, path) for font in fonts]
     except Exception:  # noqa: BLE001 - fontTools raises many types on malformed third-party files
         logger.debug("Skipping unreadable font file %s", path, exc_info=True)
         return []
@@ -90,6 +96,16 @@ def _read_faces(path: Path) -> list[FontFace]:
         # lazy=True keeps the file open; on Windows that would lock the file (and its directory).
         for font in fonts:
             font.close()
+
+
+@lru_cache(maxsize=256)
+def _font_face_names(path: Path, modified_ns: int) -> frozenset[str]:
+    """Return family/full-name identifiers embedded in a font file."""
+    return frozenset(name for face in _read_faces(path) for name in face.names)
+
+
+def font_face_names(path: Path) -> frozenset[str]:
+    return _font_face_names(path, path.stat().st_mtime_ns)
 
 
 @lru_cache(maxsize=256)
@@ -110,8 +126,13 @@ def _all_faces(font_dirs: Iterable[Path]) -> list[FontFace]:
     return faces
 
 
-def cell_height_ratio(family: str, *, bold: bool, font_dirs: Iterable[Path] = ()) -> float | None:
-    """(winAscent + winDescent) / unitsPerEm of the face libass is expected to use.
+def resolve_font_face(
+    family: str,
+    *,
+    bold: bool,
+    font_dirs: Iterable[Path] = (),
+) -> FontFace | None:
+    """Resolve the closest face using the same search order as caption font metrics.
 
     ``font_dirs`` are searched before the system font directories, mirroring the
     ``fontsdir`` option passed to ffmpeg. Returns ``None`` when no face matches.
@@ -122,22 +143,60 @@ def cell_height_ratio(family: str, *, bold: bool, font_dirs: Iterable[Path] = ()
         return None
     target_weight = _BOLD_WEIGHT if bold else _REGULAR_WEIGHT
     # min() keeps the first of equal keys, so earlier directories win ties.
-    return min(candidates, key=lambda face: (abs(face.weight - target_weight), face.italic)).cell_height_ratio
+    return min(candidates, key=lambda face: (abs(face.weight - target_weight), face.italic))
 
 
-@lru_cache(maxsize=128)
-def _warn_missing_font(family: str) -> None:
-    logger.warning(
-        "Font %r was not found in the packaged or system font directories; caption size cannot be "
-        "calibrated to the preview and libass will substitute another font.",
-        family,
-    )
+def cell_height_ratio(family: str, *, bold: bool, font_dirs: Iterable[Path] = ()) -> float | None:
+    """(winAscent + winDescent) / unitsPerEm of the face libass is expected to use."""
+    face = resolve_font_face(family, bold=bold, font_dirs=font_dirs)
+    return face.cell_height_ratio if face else None
 
 
 def libass_font_size(css_px: float, family: str, *, bold: bool, font_dirs: Iterable[Path] = ()) -> float:
     """Convert a CSS ``font-size`` (em-size, px) to the ASS ``\\fs`` value that draws the same glyphs."""
     ratio = cell_height_ratio(family, bold=bold, font_dirs=font_dirs)
     if ratio is None:
-        _warn_missing_font(family)
-        return css_px
+        raise FileNotFoundError(f"Required caption font is unavailable: {family}")
     return css_px * ratio
+
+
+@lru_cache(maxsize=8)
+def _measurement_font(font_path: Path) -> tuple[hb.Font, int]:
+    face = hb.Face(font_path.read_bytes())
+    font = hb.Font(face)
+    font.scale = (face.upem, face.upem)
+    return font, face.upem
+
+
+def shaped_text_width_px(
+    text: str,
+    family: str,
+    font_size_px: float,
+    *,
+    direction: str,
+    script: str,
+    language: str,
+    font_dirs: Iterable[Path] = (),
+) -> float:
+    """Measure shaped text at CSS-equivalent pixels with the bundled font file."""
+    if not text:
+        return 0.0
+    filename = _MEASUREMENT_FONT_FILES.get(family)
+    if filename is None:
+        raise ValueError(f"No shaped text measurement font is configured for {family!r}")
+
+    candidates = [Path(directory) / filename for directory in font_dirs]
+    candidates.append(Path(__file__).resolve().parents[2] / "fonts" / filename)
+    font_path = next((path for path in candidates if path.is_file()), None)
+    if font_path is None:
+        raise FileNotFoundError(f"Required caption font is unavailable: {filename}")
+
+    font, units_per_em = _measurement_font(font_path)
+    buffer = hb.Buffer()
+    buffer.add_str(text)
+    buffer.direction = direction
+    buffer.script = script
+    buffer.language = language
+    hb.shape(font, buffer)
+    advance = abs(sum(position.x_advance for position in buffer.glyph_positions))
+    return advance * font_size_px / units_per_em

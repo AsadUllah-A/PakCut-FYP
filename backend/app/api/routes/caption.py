@@ -6,14 +6,18 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_current_user
+from app.core.caption_templates import CAPTION_TEMPLATE_IDS
 from app.core.config import get_settings
 from app.schemas.caption import (
+    CaptionEnrichmentJobResponse,
     CaptionGenerateRequest,
     CaptionJobResponse,
     CaptionSegment,
     CaptionStatusResponse,
+    CaptionTemplateSelectionRequest,
     CaptionTimelineSaveRequest,
     CaptionTimelineSaveResponse,
+    TimelineSegmentEdit,
 )
 from app.schemas.user import CurrentUser
 from app.services.caption_repository import (
@@ -21,6 +25,10 @@ from app.services.caption_repository import (
     CaptionTimelineConflictError,
     CaptionTimelineNotEditableError,
     DuplicateCaptionJobError,
+)
+from app.services.caption_enrichment_repository import (
+    CaptionEnrichmentRepository,
+    DuplicateCaptionEnrichmentJobError,
 )
 from app.services.caption_timeline import (
     CaptionTimelineValidationError,
@@ -72,6 +80,14 @@ def _response(
                 start=item["start"],
                 end=item["end"],
                 text=item["text"],
+                roman_text=item.get("roman_text"),
+                urdu_text=item.get("urdu_text"),
+                emphasis=item.get("emphasis"),
+                enriched_from=item.get("enriched_from"),
+                emphasis_source=item.get("emphasis_source"),
+                emphasis_removed=item.get("emphasis_removed", False),
+                emphasis_anchor_word_id=item.get("emphasis_anchor_word_id"),
+                emphasis_anchor_time=item.get("emphasis_anchor_time"),
                 words=[
                     {
                         "id": word.get("id") or f"{segment_id}-w-{word_index}",
@@ -265,6 +281,25 @@ async def save_caption_timeline(
             detail="Captions can be edited only after transcription has completed.",
         )
 
+    existing_edits = repository.get_timeline_edits(str(job["id"]))
+    previous_by_id = {
+        str(item.get("id")): item
+        for item in (existing_edits or {}).get("segments", [])
+        if item.get("id") is not None
+    }
+    enrichment_fields = ("roman_text", "urdu_text", "emphasis", "enriched_from")
+    for caption in payload.captions:
+        previous = previous_by_id.get(caption.id)
+        if previous is None:
+            continue
+        if previous.get("text") != caption.text:
+            for field in enrichment_fields:
+                setattr(caption, field, None)
+            continue
+        for field in enrichment_fields:
+            if field not in caption.model_fields_set:
+                setattr(caption, field, previous.get(field))
+
     try:
         segments = build_timeline_segments(
             payload.captions,
@@ -332,3 +367,222 @@ async def reset_caption_timeline(
         removed,
     )
     return _status_response(job, repository)
+
+
+def _template_job_response(
+    video_id: str,
+    template_id: str | None,
+    job: dict[str, Any] | None = None,
+) -> CaptionEnrichmentJobResponse:
+    return CaptionEnrichmentJobResponse(
+        video_id=video_id,
+        template_id=template_id,
+        job_id=str(job["id"]) if job else None,
+        status=job["status"] if job else "completed",
+        attempts=int(job.get("attempts", 0)) if job else 0,
+        error=job.get("error_message") if job else None,
+        updated_at=job.get("updated_at") if job else None,
+    )
+
+
+def _segments_with_ids(
+    job: dict[str, Any], repository: CaptionJobRepository
+) -> tuple[list[dict[str, Any]], int, bool]:
+    edits = repository.get_timeline_edits(str(job["id"]))
+    if edits:
+        return edits.get("segments") or [], int(edits["version"]), True
+
+    segments: list[dict[str, Any]] = []
+    for index, item in enumerate(repository.segments(str(job["id"]))):
+        segment_id = str(item.get("id") or f"segment-{index + 1}")
+        words = [
+            {
+                **word,
+                "id": str(word.get("id") or f"{segment_id}-w-{word_index}"),
+                "line_break_before": bool(word.get("line_break_before", False)),
+                "line_break_after": bool(word.get("line_break_after", False)),
+            }
+            for word_index, word in enumerate(item.get("words") or [])
+        ]
+        segments.append({**item, "id": segment_id, "words": words})
+    return segments, 0, False
+
+
+def _ensure_timeline_overlay(
+    job: dict[str, Any],
+    user_id: str,
+    repository: CaptionJobRepository,
+    segments: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    try:
+        normalized = build_timeline_segments(
+            [
+                TimelineSegmentEdit.model_validate(
+                    {
+                        "id": segment["id"],
+                        "start": segment["start"],
+                        "end": segment["end"],
+                        "text": segment["text"],
+                        "words": segment.get("words") or [],
+                    }
+                )
+                for segment in segments
+            ],
+            max_end_seconds=float(get_settings().caption_max_duration_seconds),
+        )
+        repository.save_timeline_edits(str(job["id"]), user_id, 0, normalized)
+        return normalized
+    except CaptionTimelineConflictError:
+        edits = repository.get_timeline_edits(str(job["id"]))
+        if edits:
+            return edits.get("segments") or []
+        raise HTTPException(
+            status_code=409,
+            detail="Captions changed while the template was being applied. Retry.",
+        )
+    except CaptionTimelineValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _owned_template_video(video_id: str, user_id: str) -> dict[str, Any]:
+    response = (
+        supabase.table("videos")
+        .select("id, template_id")
+        .eq("id", video_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    if not response or not response.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Video not found or unauthorized.",
+        )
+    return response.data
+
+
+@router.put(
+    "/{video_id}/caption-template",
+    response_model=CaptionEnrichmentJobResponse,
+)
+async def select_caption_template(
+    video_id: str,
+    payload: CaptionTemplateSelectionRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CaptionEnrichmentJobResponse:
+    user_id = str(current_user.id)
+    if payload.template_id is not None and payload.template_id not in CAPTION_TEMPLATE_IDS:
+        raise HTTPException(status_code=422, detail="Unknown caption template.")
+
+    _owned_template_video(video_id, user_id)
+    if payload.template_id == "noun_pop":
+        caption_repository = CaptionJobRepository(supabase)
+        caption_job = caption_repository.latest(video_id, user_id)
+        if not caption_job or caption_job.get("status") != "completed":
+            raise HTTPException(
+                status_code=409,
+                detail="Captions must finish processing before Noun Pop can be applied.",
+            )
+
+    updated = (
+        supabase.table("videos")
+        .update({"template_id": payload.template_id})
+        .eq("id", video_id)
+        .eq("user_id", user_id)
+        .select("id, template_id")
+        .execute()
+    )
+    if not updated or not updated.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Video not found or unauthorized.",
+        )
+    selected_template_id = updated.data[0].get("template_id")
+    if selected_template_id != "noun_pop":
+        return _template_job_response(video_id, selected_template_id)
+
+    caption_repository = CaptionJobRepository(supabase)
+
+    enrichment_repository = CaptionEnrichmentRepository(supabase)
+    active = enrichment_repository.find_active(video_id, user_id)
+    if active:
+        return _template_job_response(video_id, selected_template_id, active)
+
+    segments, _, has_edits = _segments_with_ids(caption_job, caption_repository)
+    if not has_edits:
+        segments = _ensure_timeline_overlay(
+            caption_job, user_id, caption_repository, segments
+        )
+
+    requested = [
+        {"id": str(item["id"]), "text": item["text"]}
+        for item in segments
+        if item.get("enriched_from") != item.get("text")
+    ]
+    if not requested:
+        previous = enrichment_repository.latest(video_id, user_id)
+        return _template_job_response(video_id, selected_template_id, previous)
+
+    try:
+        enrichment_job = enrichment_repository.create(
+            video_id=video_id,
+            user_id=user_id,
+            caption_job_id=str(caption_job["id"]),
+            captions=requested,
+        )
+    except DuplicateCaptionEnrichmentJobError:
+        enrichment_job = enrichment_repository.find_active(video_id, user_id)
+        if not enrichment_job:
+            raise HTTPException(
+                status_code=503,
+                detail="Caption enrichment could not be scheduled.",
+            )
+    return _template_job_response(video_id, selected_template_id, enrichment_job)
+
+
+@router.get(
+    "/{video_id}/caption-template",
+    response_model=CaptionEnrichmentJobResponse,
+)
+async def get_caption_template_status(
+    video_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CaptionEnrichmentJobResponse:
+    user_id = str(current_user.id)
+    video = _owned_template_video(video_id, user_id)
+    repository = CaptionEnrichmentRepository(supabase)
+    job = repository.find_active(video_id, user_id)
+    if job:
+        return _template_job_response(video_id, video.get("template_id"), job)
+
+    job = repository.latest(video_id, user_id)
+    if video.get("template_id") == "noun_pop" and job and job.get("status") == "completed":
+        caption_repository = CaptionJobRepository(supabase)
+        caption_job = caption_repository.latest(video_id, user_id)
+        if caption_job and caption_job.get("status") == "completed":
+            segments, _, has_edits = _segments_with_ids(caption_job, caption_repository)
+            if not has_edits:
+                segments = _ensure_timeline_overlay(
+                    caption_job, user_id, caption_repository, segments
+                )
+            requested = [
+                {"id": str(item["id"]), "text": item["text"]}
+                for item in segments
+                if item.get("enriched_from") != item.get("text")
+            ]
+            if requested:
+                try:
+                    job = repository.create(
+                        video_id=video_id,
+                        user_id=user_id,
+                        caption_job_id=str(caption_job["id"]),
+                        captions=requested,
+                    )
+                except DuplicateCaptionEnrichmentJobError:
+                    job = repository.find_active(video_id, user_id)
+                    if not job:
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Caption enrichment could not be scheduled.",
+                        )
+    return _template_job_response(video_id, video.get("template_id"), job)

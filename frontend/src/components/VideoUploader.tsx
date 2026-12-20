@@ -49,8 +49,8 @@ type UploadStatus =
   | "failed"
   | "cancelled";
 
-const SPEAKING_LANGUAGES = ["urdu", "urdu_english_mix"] as const;
-const CAPTION_LANGUAGES = ["urdu", "roman_urdu"] as const;
+const SPEAKING_LANGUAGES = ["urdu", "urdu_english_mix", "english"] as const;
+const CAPTION_LANGUAGES = ["urdu", "roman_urdu", "english"] as const;
 type SpeakingLanguage = (typeof SPEAKING_LANGUAGES)[number];
 type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
 
@@ -558,6 +558,7 @@ export default function VideoUploader({
           method: "POST",
           body: JSON.stringify({
             speaking_language: speakingLanguage,
+            caption_language: captionLanguage,
             method: method,
           }),
           signal,
@@ -892,6 +893,7 @@ export default function VideoUploader({
                     >
                       <option value="urdu">Urdu Only</option>
                       <option value="urdu_english_mix">Urdu + English mix</option>
+                      <option value="english">English</option>
                     </select>
 
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-5 text-gray-400">
@@ -918,6 +920,7 @@ export default function VideoUploader({
                     >
                       <option value="urdu">Urdu</option>
                       <option value="roman_urdu">Roman Urdu</option>
+                      <option value="english">English</option>
                     </select>
 
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-5 text-gray-400">

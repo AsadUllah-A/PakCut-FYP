@@ -1,7 +1,12 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { chunkCaptionWordsIntoLines } from "./captionLayout";
+import {
+  LINES_PER_SCREEN_OPTIONS,
+  canFillLines,
+  chunkCaptionWordsIntoLines,
+  wordsPerLineForLines,
+} from "./captionLayout";
 
 type WordStyle = {
   fontFamily?: string;
@@ -32,7 +37,7 @@ type CaptionItem = {
 type WordPopoverState = {
   captionId: string;
   wordId: string;
-  mode: "actions" | "style";
+  mode: "actions" | "style" | "insert-before" | "insert-after";
   x: number;
   y: number;
 };
@@ -50,13 +55,26 @@ type Props = {
   inheritedWordStyle: Required<Pick<WordStyle, "color" | "fontWeight" | "textSize">>;
   showCaptionTools: boolean;
   wordsPerPage: number;
+  linesPerScreen: number;
+  /** False when the active motion layout draws its own shape and ignores the line count. */
+  linesApplyToLayout: boolean;
+  motionLayoutLabel: string;
+  onUseLineLayout: () => void;
   onToggleTools: () => void;
   onCloseTools: () => void;
   onWordsPerPageChange: (value: number) => void;
+  onLinesPerScreenChange: (value: number) => void;
   onJumpToTime: (time: number) => void;
   onSelectCaption: (id: string) => void;
   onSplitCaption: (captionId: string, wordId: string) => string | null;
-  onEditWord: (captionId: string, wordId: string, text: string) => void;
+  onMergeCaption: (captionId: string) => string | null;
+  onInsertWords: (
+    captionId: string,
+    wordId: string,
+    side: "before" | "after",
+    text: string
+  ) => string | null;
+  onEditWord: (captionId: string, wordId: string, text: string) => string | null;
   onUpdateWordStyle: (captionId: string, wordId: string, updates: Partial<WordStyle>) => void;
   onResetWordStyle: (captionId: string, wordId: string) => void;
 };
@@ -173,12 +191,19 @@ export default function CaptionSidebar({
   inheritedWordStyle,
   showCaptionTools,
   wordsPerPage,
+  linesPerScreen,
+  linesApplyToLayout,
+  motionLayoutLabel,
+  onUseLineLayout,
   onToggleTools,
   onCloseTools,
   onWordsPerPageChange,
+  onLinesPerScreenChange,
   onJumpToTime,
   onSelectCaption,
   onSplitCaption,
+  onMergeCaption,
+  onInsertWords,
   onEditWord,
   onUpdateWordStyle,
   onResetWordStyle,
@@ -190,8 +215,9 @@ export default function CaptionSidebar({
     wordId: string;
   } | null>(null);
   const [draftWordText, setDraftWordText] = useState("");
+  const [draftInsertText, setDraftInsertText] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
-  const [splitError, setSplitError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const editorInputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const editFinishedRef = useRef(false);
@@ -209,7 +235,7 @@ export default function CaptionSidebar({
   const selectWord = useCallback(
     (captionId: string, word: CaptionWord, target: HTMLButtonElement, clickCount: number) => {
       setSelectedWord({ captionId, wordId: word.id });
-      setSplitError(null);
+      setActionError(null);
       if (clickCount > 1) {
         setPopover(null);
         return;
@@ -231,7 +257,7 @@ export default function CaptionSidebar({
   const openWordActions = useCallback(
     (captionId: string, word: CaptionWord, x: number, y: number) => {
       setSelectedWord({ captionId, wordId: word.id });
-      setSplitError(null);
+      setActionError(null);
       const width = 232;
       const height = 300;
       setPopover({
@@ -247,7 +273,7 @@ export default function CaptionSidebar({
 
   const beginWordEdit = useCallback((captionId: string, word: CaptionWord) => {
     setPopover(null);
-    setSplitError(null);
+    setActionError(null);
     setDraftWordText(word.text);
     setEditError(null);
     editFinishedRef.current = false;
@@ -272,19 +298,37 @@ export default function CaptionSidebar({
   const saveWordEdit = useCallback(() => {
     if (!editingWord || editFinishedRef.current) return;
     const text = draftWordText.trim();
-    if (!text) {
-      setEditError("A word cannot be empty.");
-      return;
-    }
-    if (/\s/u.test(text)) {
-      setEditError("Enter one word only. Multi-word edits are not supported here.");
+    const error = onEditWord(editingWord.captionId, editingWord.wordId, text);
+    if (error) {
+      setEditError(error);
       return;
     }
     editFinishedRef.current = true;
-    onEditWord(editingWord.captionId, editingWord.wordId, text);
     setEditingWord(null);
     setEditError(null);
   }, [draftWordText, editingWord, onEditWord]);
+
+  const commitInsertedWords = useCallback(() => {
+    if (
+      !popover ||
+      (popover.mode !== "insert-before" && popover.mode !== "insert-after")
+    ) {
+      return;
+    }
+    const error = onInsertWords(
+      popover.captionId,
+      popover.wordId,
+      popover.mode === "insert-before" ? "before" : "after",
+      draftInsertText
+    );
+    if (error) {
+      setActionError(error);
+    } else {
+      setPopover(null);
+      setActionError(null);
+      setDraftInsertText("");
+    }
+  }, [draftInsertText, onInsertWords, popover]);
 
   const cancelWordEdit = useCallback(() => {
     editFinishedRef.current = true;
@@ -379,12 +423,60 @@ export default function CaptionSidebar({
                     {num}
                   </button>
                 ))}
-                {splitError && (
-                  <p role="alert" className="px-3 py-1 text-[11px] text-red-400">
-                    {splitError}
-                  </p>
-                )}
               </div>
+
+              <label className="mb-2 mt-4 block text-xs text-gray-300">
+                Lines per screen
+              </label>
+
+              <div className="flex gap-2" role="group" aria-label="Lines per screen">
+                {LINES_PER_SCREEN_OPTIONS.map((num) => {
+                  const available = canFillLines(wordsPerPage, num);
+                  return (
+                    <button
+                      type="button"
+                      key={num}
+                      disabled={!available}
+                      aria-pressed={linesPerScreen === num}
+                      title={
+                        available
+                          ? `${num} ${num === 1 ? "line" : "lines"} per screen`
+                          : `Needs at least ${num} words per screen`
+                      }
+                      onClick={() => onLinesPerScreenChange(num)}
+                      className={`flex-1 rounded border py-1.5 text-xs ${
+                        linesPerScreen === num
+                          ? "border-[#555] bg-[#2a2a2b] text-white"
+                          : available
+                            ? "border-[#333] bg-[#1a1a1a] text-gray-400 hover:border-[#444]"
+                            : "cursor-not-allowed border-[#272729] bg-[#171718] text-gray-600"
+                      }`}
+                    >
+                      {num}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[10px] leading-relaxed text-gray-500">
+                Up to {wordsPerLineForLines(wordsPerPage, linesPerScreen)} words per line. The last
+                screen of a caption can have fewer lines.
+              </p>
+              {!linesApplyToLayout && (
+                <div
+                  role="status"
+                  className="mt-2 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-200"
+                >
+                  The {motionLayoutLabel} motion layout draws its own shape, so the line count does
+                  not apply to it.
+                  <button
+                    type="button"
+                    onClick={onUseLineLayout}
+                    className="mt-1.5 block w-full rounded border border-amber-400/40 px-2 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/10"
+                  >
+                    Use Line layout
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -470,7 +562,13 @@ export default function CaptionSidebar({
         <div
           ref={popoverRef}
           role="group"
-          aria-label={`${popover.mode === "actions" ? "Actions" : "Style"} for ${selectedPopoverWord.text}`}
+          aria-label={`${
+            popover.mode === "actions"
+              ? "Actions"
+              : popover.mode === "style"
+                ? "Style"
+                : "Insert words"
+          } for ${selectedPopoverWord.text}`}
           className="fixed z-[100] w-56 rounded-md border border-[#3a3a3d] bg-[#202022] p-2 shadow-2xl"
           style={{
             left: popover.x,
@@ -481,21 +579,40 @@ export default function CaptionSidebar({
         >
           {popover.mode === "actions" ? (
             <div className="flex flex-col gap-1">
-              {(["split", "edit", "style"] as const).map((action) => (
+              {([
+                { action: "insert-before", label: "Add words before" },
+                { action: "insert-after", label: "Add words after" },
+                { action: "merge", label: "Merge with next caption" },
+                { action: "split", label: "Split" },
+                { action: "edit", label: "Edit" },
+                { action: "style", label: "Style" },
+              ] as const).map(({ action, label }) => (
                 <button
                   key={action}
                   type="button"
                   onClick={() => {
-                    if (action === "split") {
+                    if (action === "insert-before" || action === "insert-after") {
+                      setDraftInsertText("");
+                      setActionError(null);
+                      setPopover((current) => current ? { ...current, mode: action } : current);
+                    } else if (action === "merge") {
+                      const error = onMergeCaption(popover.captionId);
+                      if (error) {
+                        setActionError(error);
+                      } else {
+                        setPopover(null);
+                        setActionError(null);
+                      }
+                    } else if (action === "split") {
                       const error = onSplitCaption(
                         popover.captionId,
                         selectedPopoverWord.id
                       );
                       if (error) {
-                        setSplitError(error);
+                        setActionError(error);
                       } else {
                         setPopover(null);
-                        setSplitError(null);
+                        setActionError(null);
                       }
                     } else if (action === "edit") {
                       beginWordEdit(popover.captionId, selectedPopoverWord);
@@ -505,11 +622,12 @@ export default function CaptionSidebar({
                   }}
                   className="rounded px-3 py-2 text-left text-xs capitalize text-gray-200 hover:bg-[#303033] focus:bg-[#303033] focus:outline-none"
                 >
-                  {action}
+                  {label}
                 </button>
               ))}
+              {actionError && <p role="alert" className="px-3 py-1 text-[11px] text-red-400">{actionError}</p>}
             </div>
-          ) : (
+          ) : popover.mode === "style" ? (
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
                 <span className="truncate text-xs font-semibold text-white">{selectedPopoverWord.text}</span>
@@ -575,6 +693,45 @@ export default function CaptionSidebar({
                 Reset to inherited style
               </button>
             </div>
+          ) : (
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                commitInsertedWords();
+              }}
+            >
+              <label className="text-xs text-gray-300">
+                Add words {popover.mode === "insert-before" ? "before" : "after"} “{selectedPopoverWord.text}”
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={200}
+                  value={draftInsertText}
+                  onChange={(event) => {
+                    setDraftInsertText(event.target.value);
+                    setActionError(null);
+                  }}
+                  className="mt-1 w-full rounded border border-[#444] bg-[#161618] px-2 py-1.5 text-xs text-white outline-none focus:border-green-500"
+                />
+              </label>
+              {actionError && <p role="alert" className="text-[11px] text-red-400">{actionError}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 rounded bg-green-600 px-2 py-1.5 text-xs text-white hover:bg-green-500"
+                >
+                  Add words
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPopover((current) => current ? { ...current, mode: "actions" } : current)}
+                  className="rounded border border-[#444] px-2 py-1.5 text-xs text-gray-300 hover:bg-[#303033]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
           )}
         </div>
       )}

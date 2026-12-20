@@ -1,0 +1,21 @@
+{
+  "noun_pop": {
+    "default_text_size": 79,
+    "keyword_font_family": "Anton",
+    "keyword_font_weight": 400,
+    "keyword_font_size_height_ratio": 0.15625,
+    "keyword_color": "#A81212",
+    "keyword_position_x_percent": 50,
+    "keyword_position_y_percent": 50,
+    "urdu_font_family": "Noto Nastaliq Urdu",
+    "urdu_font_weight": 400,
+    "urdu_font_size_height_ratio": 0.0729166667,
+    "urdu_color": "#FFE600",
+    "urdu_outline_color": "#000000",
+    "urdu_outline_width_height_ratio": 0.000925926,
+    "urdu_position_x_percent": 50,
+    "urdu_position_y_percent": 52,
+    "max_width_ratio": 0.85,
+    "urdu_line_height": 1.5
+  }
+}

@@ -1,28 +1,70 @@
 "use client";
 import CaptionSidebar from "@/components/caption-editor/CaptionSidebar";
-import { Fragment, Suspense, useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { Suspense, useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import CustomFontUpload, { FontAsset } from "@/components/caption-editor/CustomFontUpload";
 import { GOOGLE_FONT_OPTIONS } from "@/components/caption-editor/googleFonts";
 import TemplatesTab, { TemplateStyle } from "@/components/caption-editor/TemplatesTab";
+import { silverChromeTextStyle } from "@/components/caption-editor/captionTextEffects";
 import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components/caption-editor/TransitionsTab";
+import MotionTab from "@/components/caption-editor/MotionTab";
 import CaptionTimeline from "@/components/caption-editor/CaptionTimeline";
 import {
   buildSegmentSnapshot,
-  findFreeSlot,
+  findFreeSlotAtTime,
+  insertWordsAtCaptionGap,
+  mergeCaptionWithNext,
+  replaceWordTextWithWords,
   roundTime,
   splitCaptionAtWord,
 } from "@/components/caption-editor/captionTiming";
+import { segmentCaptionWords } from "@/components/caption-editor/captionSegmentation";
 import { useCaptionSegmentAutosave } from "@/components/caption-editor/useCaptionSegmentAutosave";
 import {
-  anchorTransform,
+  DEFAULT_LINES_PER_SCREEN,
+  type LinesPerScreen,
   chunkCaptionWordsIntoLines,
+  chunkTimedWordsByPage,
   clampPercent,
+  linesForWordsPerLine,
+  resolveLinesPerScreen,
+  wordsPerLineForLines,
   layoutScale,
+  percentToFramePx,
+  referenceFontSizeToVideoPx,
   resolveCaptionFontFamily,
-  rowAlignment,
+  resolveCaptionDirection,
+  alignCaptionTokensToWords,
+  emphasisAnchorIsInChunk,
+  emphasisFontFamily,
+  resolveAutoEmphasisAnchorWordId,
+  resolveEmphasisEditAnchorWordId,
+  screenToVideoPx,
+  wordLayoutStyle,
+  wrapAndFitText,
 } from "@/components/caption-editor/captionLayout";
+import {
+  clampMotionAnchorToSafeArea,
+  clampMotionWordToSafeArea,
+  computeMotionLayout,
+  DEFAULT_MOTION_LAYOUT,
+  getMotionLayout,
+  motionLayoutUsesLines,
+  DEFAULT_MOTION_PARAMETERS,
+  deterministicMotionSeed,
+  type MotionLayoutId,
+  type MotionPlacement,
+  type MotionLayoutResult,
+  type MotionWordMetrics,
+} from "@/components/caption-editor/captionMotionLayouts";
+import {
+  playMotionEntrance,
+  resolveMotionEntrance,
+} from "@/components/caption-editor/captionMotionAnimations";
+import nounPopConfig from "../../../../shared/caption_templates.json";
+
+const NOUN_POP_TEMPLATE = nounPopConfig.noun_pop;
 
 type WordStyle = {
   fontFamily?: string;
@@ -43,16 +85,28 @@ type WordItem = {
   lineBreakAfter?: boolean;
 };
 
+const EMPTY_WORD_ITEMS: WordItem[] = [];
+
 type Position = { x: number; y: number };
-type SavedPosition = Position & { id: string; scope: "group" | "word" };
+type SavedPosition = Position & { id: string; scope: "group" | "word" | "noun" | "emphasis" };
 
 type CaptionItem = {
   id: string;
   text: string;
+  romanText?: string | null;
+  urduText?: string | null;
+  emphasis?: string | null;
+  enrichedFrom?: string | null;
+  emphasisSource?: "auto" | "user" | null;
+  emphasisRemoved?: boolean;
+  emphasisAnchorWordId?: string | null;
+  emphasisAnchorTime?: number | null;
   start: number;
   end: number;
   words: WordItem[];
   position?: Position;
+  nounPosition?: Position;
+  emphasisPosition?: Position;
 };
 
 type CaptionJobResponse = {
@@ -74,6 +128,14 @@ type CaptionJobResponse = {
     start: number;
     end: number;
     text: string;
+    roman_text?: string | null;
+    urdu_text?: string | null;
+    emphasis?: string | null;
+    enriched_from?: string | null;
+    emphasis_source?: "auto" | "user" | null;
+    emphasis_removed?: boolean;
+    emphasis_anchor_word_id?: string | null;
+    emphasis_anchor_time?: number | null;
     words?: Array<{
       id?: string;
       start: number;
@@ -94,10 +156,170 @@ type CaptionJobResponse = {
   error: string | null;
 };
 
+type CaptionTemplateStatus = {
+  video_id: string;
+  template_id: string | null;
+  job_id: string | null;
+  status: "queued" | "processing" | "completed" | "failed";
+  attempts: number;
+  error: string | null;
+  updated_at: string | null;
+};
+
+type CaptionEditStyle = Partial<TemplateStyle> & {
+  linesPerScreen?: number;
+  motionLayout?: MotionLayoutId;
+  motionSeed?: number;
+  motionLayoutParameters?: typeof DEFAULT_MOTION_PARAMETERS;
+};
+
+type MotionPreviewState = {
+  result: MotionLayoutResult | null;
+  metrics: MotionWordMetrics[];
+  error: string | null;
+};
+
+type WordVisualOptions = {
+  isNounPop: boolean;
+  videoHeight: number | null;
+  fontFamily: string;
+  fontWeight: number;
+  previewFontSize: number;
+  frameScale: number;
+  nounPopFontFamily: string;
+  nounPopFontSizeRatio: number;
+  nounPopDefaultSize: number;
+  nounPopScale: number;
+  nounPopUrduFontSize: number;
+  wordLayout: NonNullable<TemplateStyle["wordLayout"]>;
+  primaryColor: string;
+  emphasisColor: string;
+};
+
+function resolveCaptionWordVisual(
+  word: WordItem,
+  wordIndex: number,
+  wordCount: number,
+  isActive: boolean,
+  options: WordVisualOptions
+) {
+  const font = {
+    fontFamily:
+      word.style?.fontFamily ||
+      (options.isNounPop ? options.nounPopFontFamily : options.fontFamily),
+    fontWeight: word.style?.fontWeight || options.fontWeight,
+    fontSize:
+      options.isNounPop && options.videoHeight
+        ? options.videoHeight *
+          options.nounPopFontSizeRatio *
+          (word.style?.textSize
+            ? word.style.textSize / options.nounPopDefaultSize
+            : options.nounPopScale)
+        : word.style?.textSize
+          ? word.style.textSize * options.frameScale
+          : options.isNounPop
+            ? options.nounPopUrduFontSize
+            : options.previewFontSize,
+  };
+  const emphasis = wordLayoutStyle(
+    options.wordLayout,
+    wordIndex,
+    wordCount,
+    font.fontWeight
+  );
+  let color = word.style?.color;
+  if (!color) {
+    if (options.wordLayout === "alternate-color" && wordIndex % 2 === 1) {
+      color = options.emphasisColor;
+    } else if (options.wordLayout === "staggered" && wordIndex % 2 === 0) {
+      color = options.emphasisColor;
+    } else {
+      color = options.isNounPop
+        ? options.primaryColor
+        : isActive
+          ? options.emphasisColor
+          : options.primaryColor;
+    }
+  }
+  if (emphasis.emphasisColor && !word.style?.color) {
+    color = options.emphasisColor;
+  }
+  return {
+    ...font,
+    fontWeight: emphasis.weight,
+    scale: emphasis.scale,
+    color,
+  };
+}
+
+const savedPositionKey = (scope: SavedPosition["scope"], id: string) => `${scope}:${id}`;
+const previewTransitionClass = (transition: string) =>
+  transition === "Word Pop"
+    ? "animate-word-pop"
+    : TRANSITION_CONFIGS[transition as TransitionType]?.cssClass || "";
+
 const toFiniteNumber = (value: unknown, fallback = 0) => {
   const numericValue = Number(value);
   return Number.isFinite(numericValue) ? numericValue : fallback;
 };
+
+const PACKAGED_CAPTION_FONTS = new Set([
+  "Abril Fatface",
+  "Anton",
+  "Archivo",
+  "Barlow",
+  "Bebas Neue",
+  "DM Sans",
+  "Dancing Script",
+  "Fira Sans",
+  "Inter",
+  "Lato",
+  "Lobster",
+  "Merriweather",
+  "Montserrat",
+  "Noto Nastaliq Urdu",
+  "Noto Sans Arabic",
+  "Nunito",
+  "Open Sans",
+  "Oswald",
+  "Pacifico",
+  "Playfair Display",
+  "Poppins",
+  "Raleway",
+  "Roboto",
+  "Rubik",
+  "Source Sans 3",
+  "Ubuntu",
+  "Work Sans",
+]);
+
+// Padding of the caption background box in em of the caption size. Keep in sync with the
+// export (backend video_export_service.py: BOX_PADDING_EM).
+const BOX_PADDING_EM = 0.09;
+
+const captionBoxColor = (hex: string, opacityPercent: number): string => {
+  const clean = hex.replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "transparent";
+  const value = parseInt(clean, 16);
+  const alpha = Math.min(Math.max(opacityPercent, 0), 100) / 100;
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
+};
+
+const SYSTEM_CAPTION_FONTS = new Set([
+  "Arial",
+  "Arial Bold",
+  "Arial Black",
+  "Courier New",
+  "Georgia",
+  "Impact",
+  "Times New Roman",
+  "sans-serif",
+  "serif",
+  "monospace",
+]);
+
+const primaryFontFaceName = (family: string) =>
+  family.split(",")[0].trim().replace(/^['"]|['"]$/g, "");
 
 const normalizeCaptionSegments = (
   segments: Array<{
@@ -105,6 +327,14 @@ const normalizeCaptionSegments = (
     start?: unknown;
     end?: unknown;
     text?: unknown;
+    roman_text?: unknown;
+    urdu_text?: unknown;
+    emphasis?: unknown;
+    enriched_from?: unknown;
+    emphasis_source?: unknown;
+    emphasis_removed?: unknown;
+    emphasis_anchor_word_id?: unknown;
+    emphasis_anchor_time?: unknown;
     words?: Array<{
       id?: unknown;
       start?: unknown;
@@ -121,7 +351,7 @@ const normalizeCaptionSegments = (
   }> = []
 ): CaptionItem[] => {
   return segments
-    .map((segment, index) => {
+    .map((segment, index): CaptionItem | null => {
       const start = toFiniteNumber(segment.start);
       const end = toFiniteNumber(segment.end);
       const text = typeof segment.text === "string" ? segment.text.trim() : "";
@@ -200,15 +430,152 @@ const normalizeCaptionSegments = (
         });
       }
 
+      const emphasisRemoved = segment.emphasis_removed === true;
+      const emphasisSource =
+        segment.emphasis_source === "auto" || segment.emphasis_source === "user"
+          ? segment.emphasis_source
+          : typeof segment.emphasis === "string" && !emphasisRemoved
+            ? "auto"
+            : null;
+      const savedAnchorWordId =
+        typeof segment.emphasis_anchor_word_id === "string"
+          ? segment.emphasis_anchor_word_id
+          : null;
+      const emphasisAnchorWordId =
+        savedAnchorWordId ??
+        (emphasisSource === "auto"
+          ? resolveAutoEmphasisAnchorWordId(
+              typeof segment.emphasis === "string" ? segment.emphasis : null,
+              typeof segment.roman_text === "string" ? segment.roman_text : null,
+              parsedWords
+            )
+          : null);
+      const emphasisAnchorWord = parsedWords.find(
+        (word) => word.id === emphasisAnchorWordId
+      );
+
       return {
         id: candidateId,
         text,
+        ...(typeof segment.roman_text === "string" || segment.roman_text === null
+          ? { romanText: segment.roman_text }
+          : {}),
+        ...(typeof segment.urdu_text === "string" || segment.urdu_text === null
+          ? { urduText: segment.urdu_text }
+          : {}),
+        ...(typeof segment.emphasis === "string" || segment.emphasis === null
+          ? { emphasis: segment.emphasis }
+          : {}),
+        ...(typeof segment.enriched_from === "string" || segment.enriched_from === null
+          ? { enrichedFrom: segment.enriched_from }
+          : {}),
+        emphasisSource,
+        emphasisRemoved,
+        emphasisAnchorWordId,
+        emphasisAnchorTime:
+          typeof segment.emphasis_anchor_time === "number"
+            ? segment.emphasis_anchor_time
+            : emphasisAnchorWord?.start ?? null,
         start,
         end,
         words: parsedWords,
       };
     })
     .filter((segment): segment is CaptionItem => segment !== null);
+};
+
+const segmentCaptions = (captions: readonly CaptionItem[]): CaptionItem[] => {
+  const usedIds = new Set(captions.map((caption) => caption.id));
+
+  return captions.flatMap((caption) => {
+    const chunks = segmentCaptionWords(caption.words);
+    if (chunks.length <= 1) return [caption];
+
+    const alignedUrdu = alignCaptionTokensToWords(
+      caption.enrichedFrom === caption.text ? caption.urduText : null,
+      caption.words
+    );
+    const romanTokens = caption.romanText?.trim().split(/\s+/u).filter(Boolean) ?? [];
+    const romanAligned =
+      caption.enrichedFrom === caption.text &&
+      romanTokens.length === caption.words.length;
+    const anchorWordId =
+      caption.emphasisAnchorWordId ??
+      resolveAutoEmphasisAnchorWordId(
+        caption.emphasis,
+        caption.romanText,
+        caption.words
+      );
+    const anchorWord = caption.words.find((word) => word.id === anchorWordId);
+    const anchorTime = caption.emphasisAnchorTime ?? anchorWord?.start ?? null;
+
+    return chunks.map((words, index) => {
+      const firstWord = words[0];
+      let id = caption.id;
+      if (index > 0) {
+        const baseId = `auto-${caption.id}-${firstWord.id}`;
+        id = baseId;
+        let suffix = 2;
+        while (usedIds.has(id)) {
+          id = `${baseId}-${suffix}`;
+          suffix += 1;
+        }
+        usedIds.add(id);
+      }
+
+      const start = index === 0 ? caption.start : firstWord.start;
+      const end =
+        index === chunks.length - 1 ? caption.end : chunks[index + 1][0].start;
+      const text = words.map((word) => word.text).join(" ");
+      const hasEmphasisAnchor = emphasisAnchorIsInChunk(
+        anchorWordId,
+        words,
+        anchorTime
+      );
+      const firstAlignedTokenIndex = caption.words.findIndex(
+        (word) => word.id === firstWord.id
+      );
+      return {
+        ...caption,
+        id,
+        text,
+        romanText: romanAligned
+          ? romanTokens.slice(firstAlignedTokenIndex, firstAlignedTokenIndex + words.length).join(" ")
+          : null,
+        urduText: alignedUrdu
+          ? alignedUrdu
+              .slice(firstAlignedTokenIndex, firstAlignedTokenIndex + words.length)
+              .map((token) => token.text)
+              .join(" ")
+          : null,
+        enrichedFrom: alignedUrdu ? text : null,
+        emphasis: hasEmphasisAnchor ? caption.emphasis : null,
+        emphasisSource: hasEmphasisAnchor ? caption.emphasisSource : null,
+        emphasisRemoved: hasEmphasisAnchor ? caption.emphasisRemoved : false,
+        emphasisAnchorWordId: hasEmphasisAnchor ? anchorWordId : null,
+        emphasisAnchorTime: hasEmphasisAnchor ? anchorTime : null,
+        start,
+        end,
+        words,
+      };
+    });
+  });
+};
+
+const createWordIds = (captions: readonly CaptionItem[], count: number): string[] => {
+  const usedIds = new Set(captions.flatMap((caption) => caption.words.map((word) => word.id)));
+  return Array.from({ length: Math.max(0, count) }, () => {
+    let id: string;
+    do {
+      id = `custom-word-${
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      }`;
+    } while (usedIds.has(id));
+    usedIds.add(id);
+    return id;
+  });
 };
 
 const formatTime = (timeInSeconds: number) => {
@@ -225,8 +592,6 @@ function CaptionEditorContent() {
   // Video and Time State
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
-  const groupOverlayRef = useRef<HTMLDivElement>(null);
-  const wordOverlayRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -234,6 +599,13 @@ function CaptionEditorContent() {
   const [isMuted, setIsMuted] = useState(false);
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [customFontsReady, setCustomFontsReady] = useState(true);
+  const [customFontLoadError, setCustomFontLoadError] = useState<string | null>(null);
+  const [loadedPreviewFontKey, setLoadedPreviewFontKey] = useState<string | null>(null);
+  const [previewFontFailure, setPreviewFontFailure] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
 
   // Data State
   const [captions, setCaptions] = useState<CaptionItem[]>([]);
@@ -241,8 +613,21 @@ function CaptionEditorContent() {
   const [isLoadingCaptions, setIsLoadingCaptions] = useState(Boolean(videoId));
   const [jobStatus, setJobStatus] = useState<CaptionJobResponse | null>(null);
   const [retryRequest, setRetryRequest] = useState(0);
-  const captionDirection: "ltr" | "rtl" =
-    jobStatus?.method === "direct" ? "rtl" : "ltr";
+  const [templateStatus, setTemplateStatus] = useState<CaptionTemplateStatus | null>(null);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const [templateBusy, setTemplateBusy] = useState(false);
+  const selectedTemplateId = templateStatus?.template_id ?? null;
+  const nounPopReady =
+    selectedTemplateId !== "noun_pop" ||
+    (templateStatus?.status === "completed" &&
+      captions.every(
+        (caption) =>
+          caption.urduText && caption.enrichedFrom === caption.text
+      ));
+  const captionDirection = resolveCaptionDirection(
+    searchParams.get("captionLanguage"),
+    jobStatus?.method ?? null
+  );
 
   // Editor State
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
@@ -255,11 +640,15 @@ function CaptionEditorContent() {
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [captionPosition, setCaptionPosition] = useState({ x: 50, y: 80 });
   const [isDraggingCaption, setIsDraggingCaption] = useState(false);
+  const [dragTarget, setDragTarget] = useState<"group" | "word" | "emphasis">("group");
   const [positionMode, setPositionMode] = useState<"group" | "word">("group");
   const [selectedWordId, setSelectedWordId] = useState<string | null>(null);
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
   // Displayed video frame: `videoFrame` in viewport coordinates (drag maths, font scale) and
-  // `frameOffset` relative to the preview container's padding box (overlay placement).
+  // `videoDimensions` in source display pixels; the inner caption stage uses those pixels.
   const [videoFrame, setVideoFrame] = useState<DOMRect | null>(null);
+  const [videoDimensions, setVideoDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [renderScale, setRenderScale] = useState(0);
   const [frameOffset, setFrameOffset] = useState({ left: 0, top: 0 });
   const editVersionRef = useRef(0);
   const savedPositionsRef = useRef<Map<string, SavedPosition>>(new Map());
@@ -297,24 +686,53 @@ function CaptionEditorContent() {
     jobId: jobStatus?.job_id ?? null,
     enabled: segmentsSyncEnabled,
     snapshot: segmentSnapshot,
+    onSaved: async () => {
+      if (!videoId || selectedTemplateId !== "noun_pop") return;
+      try {
+        const status = await apiFetch<CaptionTemplateStatus>(
+          `/api/videos/${videoId}/caption-template`,
+          {
+            method: "PUT",
+            body: JSON.stringify({ template_id: "noun_pop" }),
+          }
+        );
+        setTemplateStatus(status);
+        setTemplateError(null);
+      } catch (error) {
+        setTemplateError(
+          error instanceof ApiError
+            ? error.message
+            : "Updated captions could not be queued for enrichment."
+        );
+      }
+    },
   });
 
   // UI / Styling States
-  const [activeRightTab, setActiveRightTab] = useState<"Text" | "Templates" | "Transitions">("Text");
+  const [activeRightTab, setActiveRightTab] = useState<
+    "Text" | "Templates" | "Transitions" | "Motion"
+  >("Text");
   const [showCaptionTools, setShowCaptionTools] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   const [wordsPerPage, setWordsPerPage] = useState(6);
-  const [wordsPerLine, setWordsPerLine] = useState(3);
+  const [linesPerScreen, setLinesPerScreen] = useState<LinesPerScreen>(DEFAULT_LINES_PER_SCREEN);
+  // Words on each line follow from "words per screen" and "lines per screen". Preview, motion
+  // layout and export (words_per_line) all read this one value, so they always agree.
+  const wordsPerLine = wordsPerLineForLines(wordsPerPage, linesPerScreen);
+  const handleWordsPerPageChange = (value: number) => {
+    setWordsPerPage(value);
+    setLinesPerScreen((current) => resolveLinesPerScreen(value, current));
+  };
   const [wordLayout, setWordLayout] = useState<NonNullable<TemplateStyle["wordLayout"]>>("uniform");
-  const [fontFamily, setFontFamily] = useState("sans-serif");
+  const [fontFamily, setFontFamily] = useState("Arial");
   const [selectedFont, setSelectedFont] = useState<FontAsset | null>(null);
   const [selectedFontId, setSelectedFontId] = useState<string | null>(null);
   const [fontWeight, setFontWeight] = useState(700);
-  const [textSize, setTextSize] = useState(38);
+  const [textSize, setTextSize] = useState(60);
   const [letterSpacing, setLetterSpacing] = useState(0);
-  const [lineHeight, setLineHeight] = useState(1.1);
+  const [lineHeight, setLineHeight] = useState(1.2);
   const [textAlign, setTextAlign] = useState<"left" | "center" | "right">("center");
   const [textCase, setTextCase] = useState<TemplateStyle["textCase"]>("none");
   const [primaryColor, setPrimaryColor] = useState("#FFFFFF");
@@ -322,32 +740,92 @@ function CaptionEditorContent() {
   const [backgroundColor, setBackgroundColor] = useState("#000000");
   const [backgroundOpacity, setBackgroundOpacity] = useState(0);
   const [outlineColor, setOutlineColor] = useState("#000000");
-  const [outlineWidth, setOutlineWidth] = useState(2);
+  const [outlineWidth, setOutlineWidth] = useState(4);
   const [shadowColor, setShadowColor] = useState("#000000");
   const [shadowBlur, setShadowBlur] = useState(5);
   const [borderRadius, setBorderRadius] = useState(6);
-  const [textShadow, setTextShadow] = useState(false);
+  const [textShadow, setTextShadow] = useState(true);
+  const [metallicEffect, setMetallicEffect] = useState(false);
   const [activeTransition, setActiveTransition] = useState("Fade");
+  const [motionLayout, setMotionLayout] = useState<MotionLayoutId>(DEFAULT_MOTION_LAYOUT);
+  const [motionSeed, setMotionSeed] = useState(() => deterministicMotionSeed(videoId ?? ""));
+  const [motionLayoutParameters, setMotionLayoutParameters] = useState(
+    DEFAULT_MOTION_PARAMETERS
+  );
 
   const applyServerCaptions = useCallback(
     (data: CaptionJobResponse) => {
       const normalized = normalizeCaptionSegments(data.captions);
       const next = normalized.map((caption) => ({
         ...caption,
-        position: savedPositionsRef.current.get(caption.id) ?? caption.position,
+        position:
+          savedPositionsRef.current.get(savedPositionKey("group", caption.id)) ??
+          caption.position,
+        nounPosition:
+          savedPositionsRef.current.get(savedPositionKey("noun", caption.id)) ??
+          caption.nounPosition,
+        emphasisPosition:
+          savedPositionsRef.current.get(savedPositionKey("emphasis", caption.id)) ??
+          caption.emphasisPosition,
         words: caption.words.map((word) => ({
           ...word,
-          position: savedPositionsRef.current.get(word.id) ?? word.position,
+          position:
+            savedPositionsRef.current.get(savedPositionKey("word", word.id)) ??
+            word.position,
         })),
       }));
       if (data.status === "completed") {
-        // Tell the autosave what the server holds so loading is never mistaken for an edit.
+        // Sync the server version before segmentation so the existing autosave persists it.
         markSegmentsSynced(buildSegmentSnapshot(next), data.captions_version ?? 0);
       }
-      setCaptions(next);
+      setCaptions(segmentCaptions(next));
     },
     [markSegmentsSynced]
   );
+
+  useEffect(() => {
+    if (!videoId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const refreshTemplate = async () => {
+      try {
+        const status = await apiFetch<CaptionTemplateStatus>(
+          `/api/videos/${videoId}/caption-template`
+        );
+        if (cancelled) return;
+        setTemplateStatus(status);
+        setTemplateError(status.status === "failed" ? status.error : null);
+        if (status.status === "queued" || status.status === "processing") {
+          timer = setTimeout(() => void refreshTemplate(), 2000);
+          return;
+        }
+        if (status.status === "completed" && status.template_id === "noun_pop") {
+          const captionsResult = await apiFetch<CaptionJobResponse>(
+            `/api/videos/${videoId}/captions`
+          );
+          if (!cancelled) {
+            setJobStatus(captionsResult);
+            applyServerCaptions(captionsResult);
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setTemplateError(
+            error instanceof ApiError
+              ? error.message
+              : "Caption template status could not be loaded."
+          );
+        }
+      }
+    };
+
+    void refreshTemplate();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [videoId, applyServerCaptions, retryRequest, templateStatus?.job_id, templateStatus?.status]);
 
   useEffect(() => {
     if (!videoId) {
@@ -442,22 +920,30 @@ function CaptionEditorContent() {
     void apiFetch<{
       positions: SavedPosition[];
       custom_font_id: string | null;
-      style: Partial<TemplateStyle>;
+      style: CaptionEditStyle;
       version: number;
     }>(
       `/api/videos/${videoId}/caption-edits`
     )
       .then((data) => {
         if (cancelled) return;
-        const positions = new Map(data.positions.map((item) => [item.id, item]));
+        const positions = new Map(
+          data.positions.map((item) => [savedPositionKey(item.scope, item.id), item])
+        );
         savedPositionsRef.current = positions;
         setCaptions((items) =>
           items.map((caption) => ({
             ...caption,
-            position: positions.get(caption.id) ?? caption.position,
+            position:
+              positions.get(savedPositionKey("group", caption.id)) ?? caption.position,
+            nounPosition:
+              positions.get(savedPositionKey("noun", caption.id)) ?? caption.nounPosition,
+            emphasisPosition:
+              positions.get(savedPositionKey("emphasis", caption.id)) ??
+              caption.emphasisPosition,
             words: caption.words.map((word) => ({
               ...word,
-              position: positions.get(word.id) ?? word.position,
+              position: positions.get(savedPositionKey("word", word.id)) ?? word.position,
             })),
           }))
         );
@@ -481,10 +967,22 @@ function CaptionEditorContent() {
         if (savedStyle.shadowBlur !== undefined) setShadowBlur(savedStyle.shadowBlur);
         if (savedStyle.borderRadius !== undefined) setBorderRadius(savedStyle.borderRadius);
         if (savedStyle.textShadow !== undefined) setTextShadow(savedStyle.textShadow);
-        if (savedStyle.wordsPerLine !== undefined) setWordsPerLine(savedStyle.wordsPerLine);
+        if (savedStyle.metallicEffect !== undefined) setMetallicEffect(savedStyle.metallicEffect);
+        const restoredWordsPerPage = savedStyle.wordsPerPage ?? 6;
         if (savedStyle.wordsPerPage !== undefined) setWordsPerPage(savedStyle.wordsPerPage);
+        if (savedStyle.linesPerScreen !== undefined) {
+          setLinesPerScreen(resolveLinesPerScreen(restoredWordsPerPage, savedStyle.linesPerScreen));
+        } else if (savedStyle.wordsPerLine !== undefined) {
+          // Styles saved before "lines per screen" existed only stored words per line.
+          setLinesPerScreen(linesForWordsPerLine(restoredWordsPerPage, savedStyle.wordsPerLine));
+        }
         if (savedStyle.wordLayout) setWordLayout(savedStyle.wordLayout);
         if (savedStyle.activeTransition) setActiveTransition(savedStyle.activeTransition);
+        if (savedStyle.motionLayout) setMotionLayout(savedStyle.motionLayout);
+        if (savedStyle.motionSeed !== undefined) setMotionSeed(savedStyle.motionSeed);
+        if (savedStyle.motionLayoutParameters) {
+          setMotionLayoutParameters(savedStyle.motionLayoutParameters);
+        }
         if (savedStyle.positionY !== undefined) {
           setCaptionPosition((position) => ({ ...position, y: clampPercent(savedStyle.positionY as number) }));
         }
@@ -505,11 +1003,13 @@ function CaptionEditorContent() {
       const positions: SavedPosition[] = [];
       captions.forEach((caption) => {
         if (caption.position) positions.push({ id: caption.id, scope: "group", ...caption.position });
+        if (caption.nounPosition) positions.push({ id: caption.id, scope: "noun", ...caption.nounPosition });
+        if (caption.emphasisPosition) positions.push({ id: caption.id, scope: "emphasis", ...caption.emphasisPosition });
         caption.words.forEach((word) => {
           if (word.position) positions.push({ id: word.id, scope: "word", ...word.position });
         });
       });
-      const style: Partial<TemplateStyle> = {
+      const style: CaptionEditStyle = {
         fontFamily,
         fontWeight,
         textSize,
@@ -527,10 +1027,15 @@ function CaptionEditorContent() {
         shadowBlur,
         borderRadius,
         textShadow,
+        metallicEffect,
         wordsPerLine,
+        linesPerScreen,
         wordsPerPage,
         wordLayout,
         activeTransition,
+        motionLayout,
+        motionSeed,
+        motionLayoutParameters,
         positionY: captionPosition.y,
       };
       saveChainRef.current = saveChainRef.current
@@ -572,6 +1077,10 @@ function CaptionEditorContent() {
     fontWeight,
     letterSpacing,
     lineHeight,
+    metallicEffect,
+    motionLayout,
+    motionLayoutParameters,
+    motionSeed,
     outlineColor,
     outlineWidth,
     primaryColor,
@@ -585,6 +1094,7 @@ function CaptionEditorContent() {
     videoId,
     wordLayout,
     wordsPerLine,
+    linesPerScreen,
     wordsPerPage,
   ]);
 
@@ -608,8 +1118,6 @@ function CaptionEditorContent() {
     const video = videoRef.current;
     const container = previewContainerRef.current;
     if (!video || !container || !video.videoWidth || !video.videoHeight) return;
-    // The <video> fills the container's padding box (clientWidth/Height, i.e. without its border),
-    // and object-contain letterboxes the picture inside it.
     const availableWidth = container.clientWidth;
     const availableHeight = container.clientHeight;
     if (!availableWidth || !availableHeight) return;
@@ -619,6 +1127,8 @@ function CaptionEditorContent() {
     const offsetLeft = (availableWidth - width) / 2;
     const offsetTop = (availableHeight - height) / 2;
     const bounds = container.getBoundingClientRect();
+    setVideoDimensions({ width: video.videoWidth, height: video.videoHeight });
+    setRenderScale(scale);
     setFrameOffset({ left: offsetLeft, top: offsetTop });
     setVideoFrame(
       new DOMRect(
@@ -704,10 +1214,10 @@ function CaptionEditorContent() {
     return id;
   };
 
-  /** Adds a caption in a free gap at the playhead. Returns a message when there is no room. */
+  /** Adds a caption exactly at the playhead when that time is unoccupied. */
   const handleAddCaption = (): string | null => {
-    const slot = findFreeSlot(captions, currentTime, duration);
-    if (!slot) return "No free space at the playhead. Move it to a gap between captions.";
+    const slot = findFreeSlotAtTime(captions, currentTime, duration);
+    if (!slot) return "No free space at the playhead. Seek to an available point on the timeline.";
     const id = createCaptionId(captions);
     const newCap: CaptionItem = {
       id,
@@ -739,11 +1249,37 @@ function CaptionEditorContent() {
       captions,
       captionId,
       wordId,
-      createCaptionId(captions)
+      [createCaptionId(captions), createCaptionId(captions)]
     );
     if (!result.ok) return result.error;
     setCaptions(result.captions);
     setSelectedCaptionId(result.createdCaption.id);
+    return null;
+  };
+
+  const handleMergeCaption = (captionId: string): string | null => {
+    const result = mergeCaptionWithNext(captions, captionId);
+    if (!result.ok) return result.error;
+    setCaptions(result.captions);
+    setSelectedCaptionId(result.mergedCaption.id);
+    return null;
+  };
+
+  const handleInsertWords = (
+    captionId: string,
+    wordId: string,
+    side: "before" | "after",
+    input: string
+  ): string | null => {
+    const caption = captions.find((item) => item.id === captionId);
+    if (!caption) return "The selected caption no longer exists.";
+    const texts = input.trim().split(/\s+/u).filter(Boolean);
+    const wordIds = createWordIds(captions, texts.length);
+    const result = insertWordsAtCaptionGap(caption, wordId, side, texts, wordIds);
+    if (!result.ok) return result.error;
+    setCaptions((previous) =>
+      previous.map((item) => (item.id === captionId ? result.caption : item))
+    );
     return null;
   };
 
@@ -783,21 +1319,48 @@ function CaptionEditorContent() {
     );
   };
 
-  const handleEditWord = (captionId: string, wordId: string, text: string) => {
+  const handleEditWord = (captionId: string, wordId: string, text: string): string | null => {
+    const caption = captions.find((item) => item.id === captionId);
+    if (!caption || !caption.words.some((word) => word.id === wordId)) {
+      return "The selected word no longer exists.";
+    }
+
+    const remainingWords = caption.words.filter((word) => word.id !== wordId);
+    if (!text.trim()) {
+      if (remainingWords.length === 0) {
+        setCaptions((previous) => previous.filter((item) => item.id !== captionId));
+        if (selectedCaptionId === captionId) setSelectedCaptionId(null);
+        return null;
+      }
+
+      setCaptions((previous) =>
+        previous.map((item) =>
+          item.id === captionId
+            ? {
+                ...item,
+                text: remainingWords.map((word) => word.text).join(" "),
+                words: remainingWords,
+              }
+            : item
+        )
+      );
+      return null;
+    }
+
+    const replacementCount = text.trim().split(/\s+/u).filter(Boolean).length;
+    const result = replaceWordTextWithWords(
+      caption,
+      wordId,
+      text,
+      createWordIds(captions, replacementCount - 1)
+    );
+    if (!result.ok) return result.error;
     setCaptions((previous) =>
       previous.map((caption) => {
-        if (caption.id !== captionId) return caption;
-        let found = false;
-        const words = caption.words.map((word) => {
-          if (word.id !== wordId) return word;
-          found = true;
-          return { ...word, text };
-        });
-        return found
-          ? { ...caption, text: words.map((word) => word.text).join(" "), words }
-          : caption;
+        return caption.id === captionId ? result.caption : caption;
       })
     );
+    return null;
   };
 
   /** Discard every caption edit and go back to the original transcription. */
@@ -826,8 +1389,67 @@ function CaptionEditorContent() {
     return captions.find((c) => currentTime >= c.start && currentTime <= c.end);
   }, [captions, currentTime]);
 
+  // The <video> `timeupdate` event fires only ~4x per second, so words would appear up to
+  // 250 ms late. While playing, poll every frame but re-render only when the playhead crosses
+  // a caption or word boundary: reveal timing is frame-accurate without 60 fps re-renders.
+  const playbackBoundaries = useMemo(() => {
+    const points: number[] = [];
+    for (const caption of captions) {
+      points.push(caption.start, caption.end);
+      for (const word of caption.words) points.push(word.start, word.end);
+    }
+    return points.sort((a, b) => a - b);
+  }, [captions]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const bucketOf = (time: number) => {
+      let low = 0;
+      let high = playbackBoundaries.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (playbackBoundaries[mid] <= time) low = mid + 1;
+        else high = mid;
+      }
+      return low;
+    };
+    let lastBucket = bucketOf(video.currentTime);
+    let frame = 0;
+    const tick = () => {
+      const time = video.currentTime;
+      const bucket = bucketOf(time);
+      if (bucket !== lastBucket) {
+        lastBucket = bucket;
+        setCurrentTime(time);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [isPlaying, playbackBoundaries]);
+
+  const activeCaptionChunks = useMemo(() => {
+    if (!activeCaption || activeCaption.words.length === 0) return [];
+    const alignedUrdu =
+      selectedTemplateId === "noun_pop" &&
+      activeCaption.enrichedFrom === activeCaption.text
+        ? alignCaptionTokensToWords(activeCaption.urduText, activeCaption.words)
+        : null;
+    const displayWords = alignedUrdu
+      ? activeCaption.words.map((word) => ({
+          ...word,
+          text: alignedUrdu.find((token) => token.wordId === word.id)?.text ?? word.text,
+        }))
+      : activeCaption.words;
+    return chunkTimedWordsByPage(displayWords, wordsPerPage);
+  }, [activeCaption, selectedTemplateId, wordsPerPage]);
+
   const currentDisplayState = useMemo(() => {
-    if (!activeCaption || activeCaption.words.length === 0) return null;
+    if (!activeCaption || activeCaption.words.length === 0 || activeCaptionChunks.length === 0) {
+      return null;
+    }
     let activeWordIndex = activeCaption.words.findIndex(
       (w) => currentTime >= w.start && currentTime <= w.end
     );
@@ -840,13 +1462,15 @@ function CaptionEditorContent() {
       }
     }
     if (activeWordIndex === -1) activeWordIndex = 0;
-    const chunkIndex = Math.floor(activeWordIndex / wordsPerPage);
-    const startIndex = chunkIndex * wordsPerPage;
-    const visibleWords = activeCaption.words.slice(startIndex, startIndex + wordsPerPage);
+    const activeWordId = activeCaption.words[activeWordIndex]?.id;
+    const chunkIndex = activeCaptionChunks.findIndex((chunk) =>
+      chunk.some((word) => word.id === activeWordId)
+    );
+    const visibleWords = activeCaptionChunks[Math.max(0, chunkIndex)] ?? [];
     const activeWordIdInChunk = activeCaption.words[activeWordIndex]?.id;
 
     return { visibleWords, activeWordIdInChunk, chunkIndex, captionId: activeCaption.id };
-  }, [activeCaption, currentTime, wordsPerPage]);
+  }, [activeCaption, activeCaptionChunks, currentTime]);
 
   const selectedVisibleWord = useMemo(() => {
     if (positionMode !== "word" || !selectedWordId || !currentDisplayState) return null;
@@ -891,8 +1515,85 @@ function CaptionEditorContent() {
     );
   }, [positionMode, selectedWordId]);
 
-  const handleDragStart = (e: React.MouseEvent, wordId?: string) => {
+  const handleDragStart = (
+    e: React.MouseEvent,
+    wordId?: string,
+    target: "group" | "word" | "emphasis" = wordId ? "word" : "group"
+  ) => {
     e.stopPropagation();
+    setDragTarget(target);
+    if (target === "group" && videoDimensions) {
+      const frameRect = frameRef.current?.getBoundingClientRect() ?? videoFrame;
+      if (frameRect?.width && frameRect.height) {
+        const pointer = screenToVideoPx(
+          e.clientX,
+          e.clientY,
+          frameRect,
+          videoDimensions.width,
+          videoDimensions.height
+        );
+        const groupPosition =
+          selectedTemplateId === "noun_pop"
+            ? activeCaption?.nounPosition ?? {
+                x: nounPopConfig.noun_pop.urdu_position_x_percent,
+                y: nounPopConfig.noun_pop.urdu_position_y_percent,
+              }
+            : activeCaption?.position ?? captionPosition;
+        const anchor = percentToFramePx(
+          groupPosition.x,
+          groupPosition.y,
+          videoDimensions.width,
+          videoDimensions.height
+        );
+        dragOffsetRef.current = {
+          x: pointer.x - anchor.x,
+          y: pointer.y - anchor.y,
+        };
+      }
+    } else if (target === "word" && wordId && videoDimensions) {
+      const frameRect = frameRef.current?.getBoundingClientRect() ?? videoFrame;
+      const placement = currentMotionLayout.result?.placements.find(
+        (item) => item.wordId === wordId
+      );
+      if (frameRect?.width && frameRect.height && placement) {
+        const pointer = screenToVideoPx(
+          e.clientX,
+          e.clientY,
+          frameRect,
+          videoDimensions.width,
+          videoDimensions.height
+        );
+        dragOffsetRef.current = {
+          x: pointer.x - placement.x,
+          y: pointer.y - placement.y,
+        };
+      }
+    } else if (selectedTemplateId === "noun_pop" && videoDimensions) {
+      const frameRect = frameRef.current?.getBoundingClientRect() ?? videoFrame;
+      const targetRect = e.currentTarget.getBoundingClientRect();
+      if (frameRect?.width && frameRect.height && targetRect.width && targetRect.height) {
+        const pointer = screenToVideoPx(
+          e.clientX,
+          e.clientY,
+          frameRect,
+          videoDimensions.width,
+          videoDimensions.height
+        );
+        const center = screenToVideoPx(
+          targetRect.left + targetRect.width / 2,
+          targetRect.top + targetRect.height / 2,
+          frameRect,
+          videoDimensions.width,
+          videoDimensions.height
+        );
+        dragOffsetRef.current = {
+          x: pointer.x - center.x,
+          y: pointer.y - center.y,
+        };
+      }
+    } else {
+      dragOffsetRef.current = { x: 0, y: 0 };
+    }
     if (wordId) {
       setSelectedWordId(wordId);
       setCaptions((prev) =>
@@ -900,7 +1601,20 @@ function CaptionEditorContent() {
           if (!activeCaption || caption.id !== activeCaption.id) return caption;
           const targetWord = caption.words.find((w) => w.id === wordId);
           if (targetWord && !targetWord.position) {
-            const defaultPos = caption.position ?? captionPosition;
+            const layoutPosition = currentMotionLayout.result?.placements.find(
+              (placement) => placement.wordId === wordId
+            );
+            const defaultPos =
+              layoutPosition && videoDimensions
+                ? {
+                    x: clampPercent(
+                      (layoutPosition.x / videoDimensions.width) * 100
+                    ),
+                    y: clampPercent(
+                      (layoutPosition.y / videoDimensions.height) * 100
+                    ),
+                  }
+                : caption.position ?? captionPosition;
             return {
               ...caption,
               words: caption.words.map((w) => (w.id === wordId ? { ...w, position: defaultPos } : w)),
@@ -914,21 +1628,100 @@ function CaptionEditorContent() {
   };
 
   const handleDragMove = (e: React.MouseEvent) => {
-    if (!isDraggingCaption || !videoFrame || !activeCaption) return;
-    // Measure the frame element itself so the stored percentage is exactly what the overlay shows.
+    if (!isDraggingCaption || !videoFrame || !videoDimensions || !activeCaption) return;
     const rect = frameRef.current?.getBoundingClientRect() ?? videoFrame;
     if (!rect.width || !rect.height) return;
 
-    const rawX = ((e.clientX - rect.left) / rect.width) * 100;
-    const rawY = ((e.clientY - rect.top) / rect.height) * 100;
+    const rawPosition = screenToVideoPx(
+      e.clientX,
+      e.clientY,
+      rect,
+      videoDimensions.width,
+      videoDimensions.height
+    );
 
-    const x = clampPercent(Number(rawX.toFixed(2)));
-    const y = clampPercent(Number(rawY.toFixed(2)));
+    let x = clampPercent(
+      Number(
+        (((rawPosition.x - dragOffsetRef.current.x) / videoDimensions.width) * 100).toFixed(2)
+      )
+    );
+    let y = clampPercent(
+      Number(
+        (((rawPosition.y - dragOffsetRef.current.y) / videoDimensions.height) * 100).toFixed(2)
+      )
+    );
+    if (
+      dragTarget === "group" &&
+      currentMotionLayout.result &&
+      videoDimensions
+    ) {
+      const targetAnchor = {
+        x: ((rawPosition.x - dragOffsetRef.current.x) / videoDimensions.width) * 100,
+        y: ((rawPosition.y - dragOffsetRef.current.y) / videoDimensions.height) * 100,
+      };
+      const currentPosition =
+        selectedTemplateId === "noun_pop"
+          ? activeCaption.nounPosition ?? {
+              x: nounPopConfig.noun_pop.urdu_position_x_percent,
+              y: nounPopConfig.noun_pop.urdu_position_y_percent,
+            }
+          : activeCaption.position ?? captionPosition;
+      const currentAnchor = percentToFramePx(
+        currentPosition.x,
+        currentPosition.y,
+        videoDimensions.width,
+        videoDimensions.height
+      );
+      const safeAnchor = clampMotionAnchorToSafeArea(
+        currentMotionLayout.result.placements,
+        currentMotionLayout.metrics,
+        videoDimensions.width,
+        videoDimensions.height,
+        currentAnchor,
+        {
+          x: (targetAnchor.x / 100) * videoDimensions.width,
+          y: (targetAnchor.y / 100) * videoDimensions.height,
+        },
+        motionLayoutParameters.safeInsetRatio
+      );
+      x = clampPercent((safeAnchor.x / videoDimensions.width) * 100);
+      y = clampPercent((safeAnchor.y / videoDimensions.height) * 100);
+    } else if (
+      dragTarget === "word" &&
+      currentMotionLayout.result &&
+      videoDimensions &&
+      selectedWordId
+    ) {
+      const placement = currentMotionLayout.result.placements.find(
+        (item) => item.wordId === selectedWordId
+      );
+      const word = currentMotionLayout.metrics.find(
+        (item) => item.id === selectedWordId
+      );
+      if (placement && word) {
+        const safePosition = clampMotionWordToSafeArea(
+          placement,
+          word,
+          videoDimensions.width,
+          videoDimensions.height,
+          {
+            x: rawPosition.x - dragOffsetRef.current.x,
+            y: rawPosition.y - dragOffsetRef.current.y,
+          },
+          motionLayoutParameters.safeInsetRatio
+        );
+        x = clampPercent((safePosition.x / videoDimensions.width) * 100);
+        y = clampPercent((safePosition.y / videoDimensions.height) * 100);
+      }
+    }
 
     setCaptions((items) =>
       items.map((caption) => {
         if (caption.id !== activeCaption.id) return caption;
-        if (positionMode === "word" && selectedWordId) {
+        if (dragTarget === "emphasis") {
+          return { ...caption, emphasisPosition: { x, y } };
+        }
+        if (dragTarget === "word" && selectedWordId) {
           return {
             ...caption,
             words: caption.words.map((word) =>
@@ -936,14 +1729,74 @@ function CaptionEditorContent() {
             ),
           };
         }
-        return { ...caption, position: { x, y } };
+        if (selectedTemplateId === "noun_pop") {
+          const previous = caption.nounPosition ?? {
+            x: nounPopConfig.noun_pop.urdu_position_x_percent,
+            y: nounPopConfig.noun_pop.urdu_position_y_percent,
+          };
+          const deltaX = x - previous.x;
+          const deltaY = y - previous.y;
+          return {
+            ...caption,
+            nounPosition: { x, y },
+            emphasisPosition: caption.emphasisPosition
+              ? {
+                  x: clampPercent(caption.emphasisPosition.x + deltaX),
+                  y: clampPercent(caption.emphasisPosition.y + deltaY),
+                }
+              : undefined,
+            words: caption.words.map((word) =>
+              word.position
+                ? {
+                    ...word,
+                    position: {
+                      x: clampPercent(word.position.x + deltaX),
+                      y: clampPercent(word.position.y + deltaY),
+                    },
+                  }
+                : word
+            ),
+          };
+        }
+        const previous = caption.position ?? captionPosition;
+        const deltaX = x - previous.x;
+        const deltaY = y - previous.y;
+        return {
+          ...caption,
+          position: { x, y },
+          words: caption.words.map((word) =>
+            word.position
+              ? {
+                  ...word,
+                  position: {
+                    x: clampPercent(word.position.x + deltaX),
+                    y: clampPercent(word.position.y + deltaY),
+                  },
+                }
+              : word
+          ),
+        };
       })
     );
   };
 
   const handleDragEnd = () => {
     setIsDraggingCaption(false);
+    setDragTarget("group");
   };
+
+  const handleCustomFontsReadyChange = useCallback(
+    (ready: boolean, error: string | null) => {
+      if (!selectedFontId && !wordFontAssetIdsKey) {
+        setCustomFontsReady(true);
+        setCustomFontLoadError(null);
+        return;
+      }
+      setCustomFontsReady(ready);
+      setCustomFontLoadError(error);
+    },
+    [selectedFontId, wordFontAssetIdsKey]
+  );
 
   const handleCustomFontSelect = useCallback(
     (font: FontAsset | null) => {
@@ -976,11 +1829,143 @@ function CaptionEditorContent() {
       setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
       return;
     }
+    if (!nounPopReady) {
+      setExportState({
+        status: "error",
+        progress: 0,
+        error: "Noun Pop enrichment is incomplete. Retry enrichment before exporting.",
+      });
+      return;
+    }
 
     setExportState({ status: "processing", progress: 0 });
     try {
+      if (!videoDimensions || !previewFontsReady || !customFontsReady) {
+        throw new Error(
+          previewFontError ||
+            customFontLoadError ||
+            "Wait for all caption fonts to finish loading before exporting."
+        );
+      }
       const activeVideoWidth = videoRef.current?.videoWidth || 1080;
       const activeVideoHeight = videoRef.current?.videoHeight || 1920;
+      const measureContext = document.createElement("canvas").getContext("2d");
+      if (!measureContext) {
+        throw new Error("Caption layout could not measure text in this browser.");
+      }
+      const exportPlacements = new Map<
+        string,
+        MotionPlacement & { width: number; height: number }
+      >();
+      for (const caption of captions) {
+        const alignedUrdu =
+          selectedTemplateId === "noun_pop" &&
+          caption.enrichedFrom === caption.text
+            ? alignCaptionTokensToWords(caption.urduText, caption.words)
+            : null;
+        const displayWords = alignedUrdu
+          ? caption.words.map((word) => ({
+              ...word,
+              text: alignedUrdu.find((token) => token.wordId === word.id)?.text ?? word.text,
+            }))
+          : caption.words;
+        const captionDirectionForLayout =
+          selectedTemplateId === "noun_pop" &&
+          displayWords.some((word) => /\p{Script=Arabic}/u.test(word.text))
+            ? "rtl"
+            : selectedTemplateId === "noun_pop"
+              ? "ltr"
+              : captionDirection;
+        const anchorPosition =
+          selectedTemplateId === "noun_pop"
+            ? caption.nounPosition ?? {
+                x: nounPopConfig.noun_pop.urdu_position_x_percent,
+                y: nounPopConfig.noun_pop.urdu_position_y_percent,
+              }
+            : caption.position ?? captionPosition;
+        const anchor = percentToFramePx(
+          anchorPosition.x,
+          anchorPosition.y,
+          videoDimensions.width,
+          videoDimensions.height
+        );
+        for (const chunk of chunkTimedWordsByPage(displayWords, wordsPerPage)) {
+          const lineIndexById = new Map(
+            chunkCaptionWordsIntoLines(
+              chunk,
+              wordsPerLine,
+              captionDirectionForLayout
+            ).flatMap((line, lineIndex) =>
+              line.map((word) => [word.id, lineIndex] as const)
+            )
+          );
+          const metrics = chunk.map((word, index) => {
+            const font = resolveWordVisual(word, index, chunk.length, false);
+            const displayedText =
+              textCase === "uppercase"
+                ? word.text.toLocaleUpperCase()
+                : textCase === "lowercase"
+                  ? word.text.toLocaleLowerCase()
+                  : word.text;
+            measureContext.font = `${font.fontWeight} ${font.fontSize}px "${font.fontFamily}"`;
+            measureContext.direction = captionDirectionForLayout;
+            const measured = measureContext.measureText(displayedText);
+            const outline = selectedTemplateId === "noun_pop"
+              ? outlineWidth > 0
+                ? outlineWidth * frameScale
+                : font.fontSize * nounPopTemplate.urdu_outline_width_height_ratio
+              : outlineWidth * (metallicEffect ? 1 : frameScale);
+            return {
+              id: word.id,
+              width:
+                measured.width +
+                Math.max(0, displayedText.length - 1) * previewLetterSpacing +
+                outline * 2,
+              height:
+                Math.max(
+                  font.fontSize,
+                  measured.actualBoundingBoxAscent + measured.actualBoundingBoxDescent
+                ) +
+                outline * 2,
+              fontSize: font.fontSize,
+              visualScale: font.scale,
+              lineIndex: lineIndexById.get(word.id),
+              ...(word.position && {
+                manualPosition: percentToFramePx(
+                  word.position.x,
+                  word.position.y,
+                  videoDimensions.width,
+                  videoDimensions.height
+                ),
+              }),
+            };
+          });
+          const result = computeMotionLayout(motionLayout, metrics, {
+            frameWidth: videoDimensions.width,
+            frameHeight: videoDimensions.height,
+            direction: captionDirectionForLayout,
+            align: textAlign,
+            wordsPerLine,
+            anchorX: anchor.x,
+            anchorY: anchor.y,
+            seed: motionSeed,
+            ...motionLayoutParameters,
+            lineHeight,
+          });
+          const metricById = new Map(metrics.map((metric) => [metric.id, metric]));
+          result.placements.forEach((placement) => {
+            const metric = metricById.get(placement.wordId);
+            if (!metric) {
+              throw new Error("Caption layout omitted a measured word.");
+            }
+            exportPlacements.set(`${caption.id}:${placement.wordId}`, {
+              ...placement,
+              width: metric.width * metric.visualScale * placement.scale,
+              height: metric.height * metric.visualScale * placement.scale,
+            });
+          });
+        }
+      }
 
       const exportResult = await apiFetch<{ export_url: string; file_name: string }>(
         `/api/videos/${videoId}/export`,
@@ -995,9 +1980,24 @@ function CaptionEditorContent() {
               start: caption.start,
               end: caption.end,
               text: caption.text,
+              roman_text: caption.romanText,
+              urdu_text: caption.urduText,
+              emphasis: caption.emphasis,
+              enriched_from: caption.enrichedFrom,
+              emphasis_source: caption.emphasisSource,
+              emphasis_removed: caption.emphasisRemoved ?? false,
+              emphasis_anchor_word_id: caption.emphasisAnchorWordId,
+              emphasis_anchor_time: caption.emphasisAnchorTime,
               position_x: caption.position?.x ?? captionPosition.x,
               position_y: caption.position?.y ?? captionPosition.y,
+              noun_position_x:
+                caption.nounPosition?.x ?? nounPopConfig.noun_pop.urdu_position_x_percent,
+              noun_position_y:
+                caption.nounPosition?.y ?? nounPopConfig.noun_pop.urdu_position_y_percent,
+              emphasis_position_x: caption.emphasisPosition?.x,
+              emphasis_position_y: caption.emphasisPosition?.y,
               words: caption.words.map((word) => ({
+                id: word.id,
                 word: word.text,
                 start: word.start,
                 end: word.end,
@@ -1010,10 +2010,17 @@ function CaptionEditorContent() {
                 text_size: word.style?.textSize,
                 color: word.style?.color,
                 font_asset_id: word.style?.fontAssetId,
+                layout_x_px: exportPlacements.get(`${caption.id}:${word.id}`)?.x,
+                layout_y_px: exportPlacements.get(`${caption.id}:${word.id}`)?.y,
+                layout_rotation: exportPlacements.get(`${caption.id}:${word.id}`)?.rotation,
+                layout_scale: exportPlacements.get(`${caption.id}:${word.id}`)?.scale,
+                layout_width_px: exportPlacements.get(`${caption.id}:${word.id}`)?.width,
+                layout_height_px: exportPlacements.get(`${caption.id}:${word.id}`)?.height,
               })),
             })),
             style: {
-              caption_direction: captionDirection,
+              caption_direction:
+                selectedTemplateId === "noun_pop" ? "auto" : captionDirection,
               font_family: fontFamily,
               font_weight: fontWeight,
               text_size: textSize,
@@ -1035,9 +2042,14 @@ function CaptionEditorContent() {
               shadow_blur: shadowBlur,
               border_radius: borderRadius,
               text_shadow: textShadow,
+              metallic_effect: metallicEffect,
               caption_position_x: captionPosition.x,
               caption_position_y: captionPosition.y,
               active_transition: activeTransition,
+              motion_layout: motionLayout,
+              motion_seed: motionSeed,
+              motion_safe_inset_ratio: motionLayoutParameters.safeInsetRatio,
+              motion_word_gap_em: motionLayoutParameters.wordGapEm,
             },
           }),
         }
@@ -1079,7 +2091,10 @@ function CaptionEditorContent() {
     if (style.shadowBlur !== undefined) setShadowBlur(style.shadowBlur);
     if (style.borderRadius !== undefined) setBorderRadius(style.borderRadius);
     if (style.textShadow !== undefined) setTextShadow(style.textShadow);
-    if (style.wordsPerLine !== undefined) setWordsPerLine(style.wordsPerLine);
+    if (style.metallicEffect !== undefined) setMetallicEffect(style.metallicEffect);
+    if (style.wordsPerLine !== undefined) {
+      setLinesPerScreen(linesForWordsPerLine(wordsPerPage, style.wordsPerLine));
+    }
     if (style.wordLayout) setWordLayout(style.wordLayout);
     if (style.positionY !== undefined) {
       setCaptionPosition((position) => ({ ...position, y: style.positionY as number }));
@@ -1087,23 +2102,429 @@ function CaptionEditorContent() {
     if (style.activeTransition) setActiveTransition(style.activeTransition);
   };
 
+  const handleTemplateSelection = async (templateId: string | null): Promise<boolean> => {
+    if (!videoId || templateBusy) return false;
+    setTemplateBusy(true);
+    setTemplateError(null);
+    try {
+      const status = await apiFetch<CaptionTemplateStatus>(
+        `/api/videos/${videoId}/caption-template`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ template_id: templateId }),
+        }
+      );
+      setTemplateStatus(status);
+      if (status.status === "failed") setTemplateError(status.error || "Caption enrichment failed.");
+      return true;
+    } catch (error) {
+      setTemplateError(error instanceof ApiError ? error.message : "Template selection failed.");
+      return false;
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  const handleNounPopRetry = () => {
+    void handleTemplateSelection("noun_pop");
+  };
+
+  const updateActiveNounPopCaption = (
+    updates: { urduText: string } | { emphasis: string | null }
+  ) => {
+    if (!activeCaption) return;
+    if ("urduText" in updates) {
+      setCaptions((previous) =>
+        previous.map((caption) =>
+          caption.id === activeCaption.id
+            ? {
+                ...caption,
+                urduText: updates.urduText,
+                enrichedFrom: caption.text,
+              }
+            : caption
+        )
+      );
+      return;
+    }
+
+    const emphasis = updates.emphasis?.trim() || null;
+    const resolvedAutoAnchor = resolveEmphasisEditAnchorWordId(
+      activeCaption.emphasisAnchorWordId,
+      activeCaption.emphasis,
+      activeCaption.romanText,
+      activeCaption.words
+    );
+    const fallbackAnchor = currentDisplayState?.visibleWords[0]?.id ?? null;
+    const anchorWordId = resolvedAutoAnchor ?? fallbackAnchor;
+    const anchorWord = activeCaption.words.find((word) => word.id === anchorWordId);
+    setCaptions((previous) =>
+      previous.map((caption) =>
+        caption.id === activeCaption.id
+          ? {
+              ...caption,
+              emphasis,
+              emphasisSource: "user",
+              emphasisRemoved: emphasis === null,
+              emphasisAnchorWordId: anchorWordId,
+              emphasisAnchorTime:
+                anchorWord?.start ?? activeCaption.emphasisAnchorTime ?? null,
+            }
+          : caption
+      )
+    );
+  };
+
   const effectiveFontFamily = selectedFont?.family_name || fontFamily;
+  const nounPopTemplate = nounPopConfig.noun_pop;
+  const isNounPop = selectedTemplateId === "noun_pop";
+  const nounPopScale = textSize / nounPopTemplate.default_text_size;
+  const nounPopUrduFontSize = videoDimensions
+    ? videoDimensions.height * nounPopTemplate.urdu_font_size_height_ratio * nounPopScale
+    : textSize;
+  const nounPopGroupPosition = activeCaption?.nounPosition ?? {
+    x: nounPopTemplate.urdu_position_x_percent,
+    y: nounPopTemplate.urdu_position_y_percent,
+  };
 
-  const groupDisplayPosition = activeCaption?.position ?? captionPosition;
-  const captionAnchorTransform = anchorTransform(textAlign);
-  const captionRowAlignment = rowAlignment(textAlign);
+  const groupDisplayPosition = isNounPop
+    ? nounPopGroupPosition
+    : activeCaption?.position ?? captionPosition;
+  const groupPositionPx = videoDimensions
+    ? percentToFramePx(
+        groupDisplayPosition.x,
+        groupDisplayPosition.y,
+        videoDimensions.width,
+        videoDimensions.height
+      )
+    : { x: 0, y: 0 };
+  const groupAnchorX = groupPositionPx.x;
+  const groupAnchorY = groupPositionPx.y;
+  const nounPopKeywordPositionPx = videoDimensions
+    ? percentToFramePx(
+        clampPercent(
+          activeCaption?.emphasisPosition?.x ??
+            nounPopGroupPosition.x +
+              nounPopTemplate.keyword_position_x_percent -
+              nounPopTemplate.urdu_position_x_percent
+        ),
+        clampPercent(
+          activeCaption?.emphasisPosition?.y ??
+            nounPopGroupPosition.y +
+              nounPopTemplate.keyword_position_y_percent -
+              nounPopTemplate.urdu_position_y_percent
+        ),
+        videoDimensions.width,
+        videoDimensions.height
+      )
+    : { x: 0, y: 0 };
 
-  // Reference pixels (1080-high frame) -> pixels of the displayed frame; same rule as the export.
-  const frameScale = videoFrame ? layoutScale(videoFrame.height) : 1;
-  const previewFontSize = textSize * frameScale;
+  const frameScale = videoDimensions ? layoutScale(videoDimensions.height) : 1;
+  const previewFontSize = videoDimensions
+    ? referenceFontSizeToVideoPx(textSize, videoDimensions.height)
+    : textSize;
+  const resolvedNounPopAnchor =
+    activeCaption?.emphasisAnchorWordId ??
+    (activeCaption
+      ? resolveAutoEmphasisAnchorWordId(
+          activeCaption.emphasis,
+          activeCaption.romanText,
+          activeCaption.words
+        )
+      : null);
+  const nounPopAnchorWordId =
+    activeCaption?.words.some((word) => word.id === resolvedNounPopAnchor)
+      ? resolvedNounPopAnchor
+      : null;
+  const nounPopEmphasis =
+    isNounPop &&
+    activeCaption?.emphasis &&
+    !activeCaption.emphasisRemoved &&
+    currentDisplayState &&
+    emphasisAnchorIsInChunk(
+      nounPopAnchorWordId,
+      currentDisplayState.visibleWords,
+      activeCaption.emphasisAnchorTime
+    )
+      ? activeCaption.emphasis
+      : null;
+  const nounPopKeywordFontFamily = nounPopEmphasis
+    ? emphasisFontFamily(nounPopEmphasis)
+    : nounPopTemplate.keyword_font_family;
+  const nounPopKeywordSize = videoDimensions
+    ? videoDimensions.height *
+      nounPopTemplate.keyword_font_size_height_ratio *
+      nounPopScale
+    : 0;
   const previewLetterSpacing = letterSpacing * frameScale;
+  // Background box: the export paints it as a libass box (no glyph outline), so the preview
+  // does the same instead of drawing a stroke.
+  const captionHasBox = !isNounPop && !metallicEffect && backgroundOpacity > 0;
+  const captionBoxPadding = BOX_PADDING_EM * textSize * frameScale;
   // Same family the export draws with (RTL + default sans-serif -> Noto Sans Arabic).
   const previewFontFamily = resolveCaptionFontFamily(effectiveFontFamily, captionDirection);
-  const resolveWordFont = (word: WordItem) => ({
-    fontFamily: word.style?.fontFamily || previewFontFamily,
-    fontWeight: word.style?.fontWeight || fontWeight,
-    fontSize: word.style?.textSize ? word.style.textSize * frameScale : previewFontSize,
-  });
+  const previewDirection: "ltr" | "rtl" =
+    isNounPop &&
+    currentDisplayState?.visibleWords.some((word) => /\p{Script=Arabic}/u.test(word.text))
+      ? "rtl"
+      : isNounPop
+        ? "ltr"
+        : captionDirection;
+  const previewFontRequirements = useMemo(() => {
+    const required = new Map<string, { family: string; weight: number; custom: boolean }>();
+    const add = (family: string, weight: number, custom: boolean) => {
+      const name = primaryFontFaceName(family);
+      required.set(`${name}:${weight}`, { family: name, weight, custom });
+    };
+    add(previewFontFamily, fontWeight, Boolean(selectedFontId));
+    captions.forEach((caption) =>
+      caption.words.forEach((word) => {
+        add(
+          word.style?.fontFamily || previewFontFamily,
+          word.style?.fontWeight || fontWeight,
+          Boolean(word.style?.fontAssetId)
+        );
+      })
+    );
+    if (selectedTemplateId === "noun_pop") {
+      add(NOUN_POP_TEMPLATE.keyword_font_family, NOUN_POP_TEMPLATE.keyword_font_weight, false);
+      add(NOUN_POP_TEMPLATE.urdu_font_family, NOUN_POP_TEMPLATE.urdu_font_weight, false);
+      captions.forEach((caption) => {
+        if (caption.emphasis && !caption.emphasisRemoved) {
+          const family = emphasisFontFamily(caption.emphasis);
+          add(family, NOUN_POP_TEMPLATE.keyword_font_weight, false);
+        }
+      });
+    }
+    return Array.from(required.values());
+  }, [
+    captions,
+    fontWeight,
+    previewFontFamily,
+    selectedFontId,
+    selectedTemplateId,
+  ]);
+  const previewFontKey = JSON.stringify(previewFontRequirements);
+  const previewFontsReady = loadedPreviewFontKey === previewFontKey;
+  const previewFontError =
+    previewFontFailure?.key === previewFontKey ? previewFontFailure.message : null;
+  const nounPopKeywordScaleX = (() => {
+    if (!nounPopEmphasis || !videoDimensions) return 0;
+    if (!previewFontsReady) return 1;
+    if (typeof document === "undefined") return 1;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return 1;
+    context.font = `${NOUN_POP_TEMPLATE.keyword_font_weight} ${nounPopKeywordSize}px "${nounPopKeywordFontFamily}"`;
+    const maxWidth = videoDimensions.width * NOUN_POP_TEMPLATE.max_width_ratio;
+    return wrapAndFitText(
+      nounPopEmphasis.toUpperCase(),
+      maxWidth,
+      (line) => context.measureText(line).width
+    )[0]?.scaleX ?? 1;
+  })();
+  useEffect(() => {
+    let cancelled = false;
+    if (!customFontsReady) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    void (async () => {
+      try {
+        for (const requirement of previewFontRequirements) {
+          const font = `${requirement.weight} 16px "${requirement.family}"`;
+          const loadedFaces = await document.fonts.load(font);
+          if (
+            (PACKAGED_CAPTION_FONTS.has(requirement.family) || requirement.custom) &&
+            loadedFaces.length === 0
+          ) {
+            throw new Error(`Caption font "${requirement.family}" is unavailable.`);
+          }
+          if (
+            SYSTEM_CAPTION_FONTS.has(requirement.family) &&
+            !document.fonts.check(font)
+          ) {
+            throw new Error(`Caption font "${requirement.family}" is unavailable.`);
+          }
+          if (
+            !PACKAGED_CAPTION_FONTS.has(requirement.family) &&
+            !SYSTEM_CAPTION_FONTS.has(requirement.family) &&
+            !requirement.custom
+          ) {
+            throw new Error(`Caption font "${requirement.family}" is not registered.`);
+          }
+        }
+        await document.fonts.ready;
+        if (!cancelled) {
+          setLoadedPreviewFontKey(previewFontKey);
+          setPreviewFontFailure((current) =>
+            current?.key === previewFontKey ? null : current
+          );
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setPreviewFontFailure({
+            key: previewFontKey,
+            message: error instanceof Error ? error.message : "Caption fonts could not be loaded.",
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [customFontsReady, previewFontKey, previewFontRequirements]);
+  const resolveWordVisual = (
+    word: WordItem,
+    wordIndex: number,
+    wordCount: number,
+    isActive: boolean
+  ) =>
+    resolveCaptionWordVisual(word, wordIndex, wordCount, isActive, {
+      isNounPop,
+      videoHeight: videoDimensions?.height ?? null,
+      fontFamily: previewFontFamily,
+      fontWeight,
+      previewFontSize,
+      frameScale,
+      nounPopFontFamily: nounPopTemplate.urdu_font_family,
+      nounPopFontSizeRatio: nounPopTemplate.urdu_font_size_height_ratio,
+      nounPopDefaultSize: nounPopTemplate.default_text_size,
+      nounPopScale,
+      nounPopUrduFontSize,
+      wordLayout,
+      primaryColor,
+      emphasisColor,
+    });
+  const currentChunkWords = currentDisplayState?.visibleWords ?? EMPTY_WORD_ITEMS;
+  const currentMotionLayout: MotionPreviewState = (() => {
+    if (
+      !videoDimensions ||
+      currentChunkWords.length === 0 ||
+      !previewFontsReady ||
+      !customFontsReady
+    ) {
+      return { result: null, metrics: [], error: null };
+    }
+
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) {
+      return {
+        result: null,
+        metrics: [],
+        error: "Caption layout could not measure text in this browser.",
+      };
+    }
+    try {
+      const lineIndexById = new Map(
+        chunkCaptionWordsIntoLines(
+          currentChunkWords,
+          wordsPerLine,
+          previewDirection
+        ).flatMap((line, lineIndex) =>
+          line.map((word) => [word.id, lineIndex] as const)
+        )
+      );
+      const visualOptions: WordVisualOptions = {
+        isNounPop,
+        videoHeight: videoDimensions.height,
+        fontFamily: previewFontFamily,
+        fontWeight,
+        previewFontSize,
+        frameScale,
+        nounPopFontFamily: nounPopTemplate.urdu_font_family,
+        nounPopFontSizeRatio: nounPopTemplate.urdu_font_size_height_ratio,
+        nounPopDefaultSize: nounPopTemplate.default_text_size,
+        nounPopScale,
+        nounPopUrduFontSize,
+        wordLayout,
+        primaryColor,
+        emphasisColor,
+      };
+      const metrics = currentChunkWords.map((word, index) => {
+        const font = resolveCaptionWordVisual(
+          word,
+          index,
+          currentChunkWords.length,
+          false,
+          visualOptions
+        );
+        context.font = `${font.fontWeight} ${font.fontSize}px "${font.fontFamily}"`;
+        context.direction = previewDirection;
+        const displayedText =
+          textCase === "uppercase"
+            ? word.text.toLocaleUpperCase()
+            : textCase === "lowercase"
+              ? word.text.toLocaleLowerCase()
+              : word.text;
+        const measured = context.measureText(displayedText);
+        const outline = isNounPop
+          ? outlineWidth > 0
+            ? outlineWidth * frameScale
+            : font.fontSize * nounPopTemplate.urdu_outline_width_height_ratio
+          : outlineWidth * (metallicEffect ? 1 : frameScale);
+        const width =
+          measured.width +
+          Math.max(0, displayedText.length - 1) * previewLetterSpacing +
+          outline * 2;
+        const height =
+          Math.max(
+            font.fontSize,
+            measured.actualBoundingBoxAscent + measured.actualBoundingBoxDescent
+          ) +
+          outline * 2;
+        return {
+          id: word.id,
+          width: Math.max(1, width),
+          height: Math.max(1, height),
+          fontSize: font.fontSize,
+          visualScale: font.scale,
+          lineIndex: lineIndexById.get(word.id),
+          ...(word.position && {
+            manualPosition: percentToFramePx(
+              word.position.x,
+              word.position.y,
+              videoDimensions.width,
+              videoDimensions.height
+            ),
+          }),
+        };
+      });
+      const result = computeMotionLayout(motionLayout, metrics, {
+        frameWidth: videoDimensions.width,
+        frameHeight: videoDimensions.height,
+        direction: previewDirection,
+        align: textAlign,
+        wordsPerLine,
+        anchorX: groupAnchorX,
+        anchorY: groupAnchorY,
+        seed: motionSeed,
+        ...motionLayoutParameters,
+        lineHeight,
+      });
+      return { result, metrics, error: null };
+    } catch (error) {
+      return {
+        result: null,
+        metrics: [],
+        error: error instanceof Error ? error.message : "Caption layout could not be calculated.",
+      };
+    }
+  })();
+  const hasManualMotionPositions = captions.some((caption) =>
+    caption.words.some((word) => Boolean(word.position))
+  );
+  const resetMotionPositions = useCallback(() => {
+    setCaptions((previous) =>
+      previous.map((caption) => ({
+        ...caption,
+        words: caption.words.map((word) => ({ ...word, position: undefined })),
+      }))
+    );
+    savedPositionsRef.current = new Map(
+      Array.from(savedPositionsRef.current.entries()).filter(([key]) => !key.startsWith("word:"))
+    );
+  }, []);
 
   return (
     <div
@@ -1154,7 +2575,10 @@ function CaptionEditorContent() {
           </div>
           <button
             onClick={handleExport}
-            disabled={exportState.status === "processing"}
+            disabled={
+              exportState.status === "processing" ||
+              (selectedTemplateId === "noun_pop" && !nounPopReady)
+            }
             className="px-4 py-1.5 bg-green-500 hover:bg-green-400 text-black font-semibold text-xs rounded-md transition-colors disabled:opacity-50"
           >
             {exportState.status === "done" ? "Download Video" : "Export Video"}
@@ -1190,12 +2614,23 @@ function CaptionEditorContent() {
           inheritedWordStyle={{ color: primaryColor, fontWeight, textSize }}
           showCaptionTools={showCaptionTools}
           wordsPerPage={wordsPerPage}
+          linesPerScreen={linesPerScreen}
+          linesApplyToLayout={motionLayoutUsesLines(motionLayout)}
+          motionLayoutLabel={getMotionLayout(motionLayout).label}
+          onUseLineLayout={() => setMotionLayout("line")}
           onToggleTools={() => setShowCaptionTools((prev) => !prev)}
           onCloseTools={() => setShowCaptionTools(false)}
-          onWordsPerPageChange={setWordsPerPage}
+          onWordsPerPageChange={handleWordsPerPageChange}
+          onLinesPerScreenChange={(value) => {
+            setLinesPerScreen(resolveLinesPerScreen(wordsPerPage, value));
+            // Stack, Steps, Circle ... ignore the line count, so picking one switches to Line.
+            if (!motionLayoutUsesLines(motionLayout)) setMotionLayout("line");
+          }}
           onJumpToTime={jumpToTime}
           onSelectCaption={setSelectedCaptionId}
           onSplitCaption={handleSplitCaption}
+          onMergeCaption={handleMergeCaption}
+          onInsertWords={handleInsertWords}
           onEditWord={handleEditWord}
           onUpdateWordStyle={handleUpdateWordStyle}
           onResetWordStyle={handleResetWordStyle}
@@ -1204,14 +2639,14 @@ function CaptionEditorContent() {
         <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-2 relative overflow-hidden">
           <div
             ref={previewContainerRef}
-            className="relative w-full max-w-[850px] h-[calc(100vh-170px)] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center"
+            className="relative w-full max-w-[1050px] flex-1 min-h-0 max-h-[74vh] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center"
           >
             {videoSrc ? (
               <video
                 ref={videoRef}
                 crossOrigin="anonymous"
                 src={videoSrc}
-                className="w-full h-full object-contain"
+                className="absolute inset-0 w-full h-full object-contain"
                 onTimeUpdate={handleTimeUpdate}
                 onLoadedMetadata={handleLoadedMetadata}
                 onPlay={() => setIsPlaying(true)}
@@ -1248,13 +2683,22 @@ function CaptionEditorContent() {
                 Word
               </button>
             </div>
+            {(previewFontError || customFontLoadError) && (
+              <div
+                role="alert"
+                className="absolute bottom-10 left-1/2 z-40 -translate-x-1/2 rounded border border-red-500/40 bg-black/90 px-3 py-2 text-xs text-red-300"
+              >
+                {previewFontError || customFontLoadError}
+              </div>
+            )}
+            {!previewFontError && !customFontLoadError && (!previewFontsReady || !customFontsReady) && (
+              <div className="absolute bottom-10 left-1/2 z-40 -translate-x-1/2 rounded bg-black/80 px-3 py-2 text-xs text-gray-300">
+                Loading caption fonts…
+              </div>
+            )}
 
-            {/* CAPTION OVERLAYS
-                Everything below is positioned in percent of the *displayed video frame* and clipped to it,
-                exactly like the export: the anchor is the vertical centre of the block (centre / left / right
-                edge for the chosen alignment), lines break at `wordsPerLine` or explicit word splits and never wrap on their own.
-                The rules are shared with the backend through captionLayout.ts. */}
-            {videoFrame && (
+            {/* Caption overlays use video-pixel coordinates on a uniformly scaled stage. */}
+            {videoFrame && videoDimensions && renderScale > 0 && (
               <div
                 ref={frameRef}
                 className="absolute overflow-hidden pointer-events-none"
@@ -1265,188 +2709,172 @@ function CaptionEditorContent() {
                   height: `${videoFrame.height}px`,
                 }}
               >
-                {/* MAIN CAPTION GROUP OVERLAY */}
                 <div
-                  ref={groupOverlayRef}
-                  dir={captionDirection}
-                  className="absolute z-10 cursor-move select-none pointer-events-auto before:absolute before:-inset-2 before:content-['']"
+                  className="absolute left-0 top-0"
                   style={{
-                    left: `${groupDisplayPosition.x}%`,
-                    top: `${groupDisplayPosition.y}%`,
-                    width: "max-content",
-                    transform: captionAnchorTransform,
-                    direction: captionDirection,
-                    unicodeBidi: "isolate",
-                  }}
-                  onMouseDown={(event) => {
-                    if (positionMode === "group") handleDragStart(event);
+                    width: `${videoDimensions.width}px`,
+                    height: `${videoDimensions.height}px`,
+                    transform: `scale(${renderScale})`,
+                    transformOrigin: "top left",
                   }}
                 >
-                  {currentDisplayState && (
-                    <div
-                      key={`${currentDisplayState.captionId}-${currentDisplayState.chunkIndex}-${activeTransition}`}
-                      dir={captionDirection}
-                      className={`transition-all drop-shadow-2xl ${
-                        TRANSITION_CONFIGS[activeTransition as TransitionType]?.cssClass || ""
-                      }`}
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: captionRowAlignment,
-                        fontFamily: previewFontFamily,
-                        fontSize: `${previewFontSize}px`,
-                        fontWeight: fontWeight,
-                        letterSpacing: `${previewLetterSpacing}px`,
-                        lineHeight: lineHeight,
-                        textAlign: textAlign,
-                        textTransform: textCase,
-                        direction: captionDirection,
-                        unicodeBidi: "isolate",
-                      }}
-                    >
-                      {chunkCaptionWordsIntoLines(
-                        currentDisplayState.visibleWords,
-                        wordsPerLine,
-                        captionDirection
-                      ).map((row, rowIndex) => {
-                        // A row's line box is lineHeight x its tallest word, like the export's line pitch.
-                        const rowFontSize = Math.max(...row.map((word) => resolveWordFont(word).fontSize));
-                        return (
-                          <div
-                            key={`${currentDisplayState.chunkIndex}-${rowIndex}`}
-                            style={{ whiteSpace: "nowrap", fontSize: `${rowFontSize}px` }}
-                          >
-                            {row.map((wItem, index) => {
-                              const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
-                              const isCustomMovedWord = Boolean(wItem.position);
-                              const isSelectedAndInWordMode = positionMode === "word" && wItem.id === selectedWordId;
-
-                              const font = resolveWordFont(wItem);
-                              const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
-                              // A real space (not a CSS gap) sized like the preceding word, as in the ASS text.
-                              const previousFont = index > 0 ? resolveWordFont(row[index - 1]) : null;
-                              const spacer = previousFont ? (
-                                <span
-                                  aria-hidden="true"
-                                  style={{
-                                    whiteSpace: "pre",
-                                    fontFamily: previousFont.fontFamily,
-                                    fontWeight: previousFont.fontWeight,
-                                    fontSize: `${previousFont.fontSize}px`,
-                                    letterSpacing: "normal",
-                                  }}
-                                >
-                                  {" "}
-                                </span>
-                              ) : null;
-
-                              if (isCustomMovedWord && !isSelectedAndInWordMode) {
-                                return (
-                                  <Fragment key={wItem.id}>
-                                    {spacer}
-                                    <span
-                                      dir="auto"
-                                      className="invisible pointer-events-none"
-                                      style={{
-                                        display: "inline-block",
-                                        unicodeBidi: "isolate",
-                                        fontFamily: font.fontFamily,
-                                        fontWeight: font.fontWeight,
-                                        fontSize: `${font.fontSize}px`,
-                                      }}
-                                    >
-                                      {wItem.text}
-                                    </span>
-                                  </Fragment>
-                                );
+                {previewFontsReady && customFontsReady && nounPopEmphasis && activeCaption && (
+                  <div
+                    aria-label={`Emphasis: ${nounPopEmphasis}`}
+                    className={`absolute z-0 select-none whitespace-nowrap ${
+                      positionMode === "word"
+                        ? "pointer-events-auto cursor-move"
+                        : "pointer-events-none"
+                    } ${
+                      previewTransitionClass(activeTransition)
+                    }`}
+                    style={{
+                      left: `${nounPopKeywordPositionPx.x}px`,
+                      top: `${nounPopKeywordPositionPx.y}px`,
+                      transform: `translate(-50%, -50%) scaleX(${nounPopKeywordScaleX})`,
+                      textAlign: "center",
+                      color: nounPopTemplate.keyword_color,
+                      fontFamily: `"${nounPopKeywordFontFamily}", sans-serif`,
+                      fontSize: `${nounPopKeywordSize}px`,
+                      fontWeight: nounPopTemplate.keyword_font_weight,
+                      lineHeight: 0.9,
+                    }}
+                    onMouseDown={(event) => {
+                      if (positionMode === "word") {
+                        handleDragStart(event, undefined, "emphasis");
+                      }
+                    }}
+                  >
+                    {nounPopEmphasis.toLocaleUpperCase()}
+                  </div>
+                )}
+                {/* MAIN CAPTION GROUP OVERLAY */}
+                {previewFontsReady &&
+                  customFontsReady &&
+                  currentDisplayState &&
+                  currentMotionLayout.result?.placements.map((placement) => {
+                    const wordIndex = currentDisplayState.visibleWords.findIndex(
+                      (word) => word.id === placement.wordId
+                    );
+                    const word = currentDisplayState.visibleWords[wordIndex];
+                    if (!word) return null;
+                    const motionEntrance = resolveMotionEntrance(
+                      motionLayout,
+                      wordIndex,
+                      currentDisplayState.visibleWords.length,
+                      previewDirection
+                    );
+                    // Words build up as they are spoken and stay until the chunk ends
+                    // (the exporter draws them the same way).
+                    if (motionEntrance && word.start > currentTime + 0.0005) return null;
+                    const font = resolveWordVisual(
+                      word,
+                      wordIndex,
+                      currentDisplayState.visibleWords.length,
+                      word.id === currentDisplayState.activeWordIdInChunk
+                    );
+                    const isSelected = positionMode === "word" && word.id === selectedWordId;
+                    const wordMetric = currentMotionLayout.metrics.find(
+                      (metric) => metric.id === word.id
+                    );
+                    const placedHeight = wordMetric
+                      ? wordMetric.height * wordMetric.visualScale * placement.scale
+                      : font.fontSize;
+                    const outline = isNounPop
+                      ? outlineWidth > 0
+                        ? outlineWidth * frameScale
+                        : font.fontSize * nounPopTemplate.urdu_outline_width_height_ratio
+                      : outlineWidth * (metallicEffect ? 1 : frameScale);
+                    return (
+                      <div
+                        key={`${currentDisplayState.captionId}-${currentDisplayState.chunkIndex}-${word.id}`}
+                        dir="auto"
+                        aria-label={word.text}
+                        // A layout entrance replaces the chunk-level Transitions-tab animation,
+                        // exactly like the exporter (both would fight over `transform`).
+                        className={`absolute z-10 cursor-move select-none whitespace-nowrap pointer-events-auto ${
+                          motionEntrance ? "" : previewTransitionClass(activeTransition)
+                        }`}
+                        ref={(element) => {
+                          if (!element || !motionEntrance) return;
+                          // Animate only words that really just started while playing; words
+                          // that became visible through a seek or while paused stay settled.
+                          playMotionEntrance(element, {
+                            play: isPlaying && currentTime - word.start < 0.35,
+                            entrance: motionEntrance,
+                            wordSpanMs: (word.end - word.start) * 1000,
+                            placedHeightPx: placedHeight,
+                            rotationDeg: placement.rotation,
+                            scale: font.scale * placement.scale,
+                          });
+                        }}
+                        style={{
+                          left: `${placement.x}px`,
+                          top: `${placement.y}px`,
+                          transform: `translate(-50%, -50%) rotate(${placement.rotation}deg) scale(${font.scale * placement.scale})`,
+                          transformOrigin: "center",
+                          fontFamily: font.fontFamily,
+                          fontWeight: font.fontWeight,
+                          fontSize: `${font.fontSize}px`,
+                          letterSpacing: `${previewLetterSpacing}px`,
+                          lineHeight,
+                          textAlign: "center",
+                          textTransform: textCase,
+                          ...(isNounPop || metallicEffect
+                            ? {
+                                WebkitTextStroke:
+                                  outline > 0 ? `${outline}px ${outlineColor}` : undefined,
                               }
-
-                              return (
-                                <Fragment key={wItem.id}>
-                                  {spacer}
-                                  <span
-                                    dir="auto"
-                                    className={isSelectedAndInWordMode ? "invisible pointer-events-none" : undefined}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      setSelectedWordId(wItem.id);
-                                    }}
-                                    onMouseDown={(event) => {
-                                      if (positionMode === "word") handleDragStart(event, wItem.id);
-                                    }}
-                                    style={{
-                                      fontFamily: font.fontFamily,
-                                      fontWeight: font.fontWeight,
-                                      fontSize: `${font.fontSize}px`,
-                                      color: wColor,
-                                      unicodeBidi: "isolate",
-                                      transform: isWordActive ? "scale(1.08)" : "scale(1)",
-                                      transition: "all 0.1s cubic-bezier(0.175, 0.885, 0.32, 1.275)",
-                                      display: "inline-block",
-                                      textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
-                                    }}
-                                  >
-                                    {wItem.text}
-                                  </span>
-                                </Fragment>
-                              );
-                            })}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* RENDER ALL INDIVIDUALLY MOVED WORDS IN WORD MODE */}
-                {currentDisplayState?.visibleWords.map((wItem) => {
-                  if (!wItem.position) return null;
-                  const isSelectedAndActive = positionMode === "word" && wItem.id === selectedWordId;
-                  const isWordActive = wItem.id === currentDisplayState.activeWordIdInChunk;
-
-                  const font = resolveWordFont(wItem);
-                  const wColor = wItem.style?.color || (isWordActive ? emphasisColor : primaryColor);
-
-                  return (
-                    <div
-                      key={`custom-${wItem.id}`}
-                      ref={isSelectedAndActive ? wordOverlayRef : undefined}
-                      dir="auto"
-                      className="absolute z-30 cursor-move select-none pointer-events-auto before:absolute before:-inset-2 before:content-['']"
-                      style={{
-                        left: `${wItem.position.x}%`,
-                        top: `${wItem.position.y}%`,
-                        width: "max-content",
-                        whiteSpace: "nowrap",
-                        transform: captionAnchorTransform,
-                        fontFamily: font.fontFamily,
-                        fontWeight: font.fontWeight,
-                        fontSize: `${font.fontSize}px`,
-                        letterSpacing: `${previewLetterSpacing}px`,
-                        lineHeight,
-                        color: wColor,
-                        textShadow: isWordActive ? `0 0 12px ${wColor}80` : "none",
-                        direction: captionDirection,
-                        unicodeBidi: "isolate",
-                      }}
-                      onMouseDown={(event) => {
-                        if (positionMode === "word") handleDragStart(event, wItem.id);
-                      }}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setSelectedWordId(wItem.id);
-                      }}
-                    >
-                      {wItem.text}
-                    </div>
-                  );
-                })}
+                            : {
+                                // libass draws the outline outside the glyph. A CSS stroke is
+                                // centred on the edge, so double it and paint it under the fill.
+                                WebkitTextStroke:
+                                  outline > 0 && !captionHasBox
+                                    ? `${outline * 2}px ${outlineColor}`
+                                    : undefined,
+                                paintOrder: "stroke fill" as const,
+                                strokeLinejoin: "round" as const,
+                              }),
+                          ...(captionHasBox
+                            ? {
+                                backgroundColor: captionBoxColor(backgroundColor, backgroundOpacity),
+                                padding: `${captionBoxPadding}px`,
+                              }
+                            : {}),
+                          textShadow: textShadow
+                            ? `2px 2px ${shadowBlur}px ${shadowColor}`
+                            : undefined,
+                          ...(metallicEffect && !word.style?.color
+                            ? silverChromeTextStyle()
+                            : { color: font.color }),
+                          direction: previewDirection,
+                          unicodeBidi: "isolate",
+                          zIndex: isSelected ? 30 : undefined,
+                          outline: isSelected ? "1px dashed rgba(255,255,255,.55)" : undefined,
+                        }}
+                        onMouseDown={(event) => {
+                          if (positionMode === "word") {
+                            handleDragStart(event, word.id);
+                          } else {
+                            handleDragStart(event);
+                          }
+                        }}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedWordId(word.id);
+                        }}
+                      >
+                        {word.text}
+                      </div>
+                    );
+                  })}
+              </div>
               </div>
             )}
           </div>
 
           {/* COMPACT & THIN VIDEO CONTROLLER */}
-          <div className="mt-1 flex items-center gap-2 bg-[#141415]/90 backdrop-blur-sm border border-[#222] px-2.5 py-0.5 rounded-full z-20 shadow-md max-w-[850px] w-full h-7">
+          <div className="mt-1 flex items-center gap-2 bg-[#141415]/90 backdrop-blur-sm border border-[#222] px-2.5 py-0.5 rounded-full z-20 shadow-md max-w-[1050px] w-full h-7">
             <button
               onClick={togglePlay}
               className="w-5 h-5 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-white transition-colors shrink-0"
@@ -1498,7 +2926,7 @@ function CaptionEditorContent() {
         {/* --- RIGHT SIDEBAR: Settings --- */}
         <div className="w-[320px] bg-[#141415] border-l border-[#222] flex flex-col shrink-0">
           <div className="flex border-b border-[#222] pt-2 px-2 shrink-0">
-            {(["Text", "Templates", "Transitions"] as const).map((tab) => (
+            {(["Text", "Templates", "Transitions", "Motion"] as const).map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveRightTab(tab)}
@@ -1523,6 +2951,7 @@ function CaptionEditorContent() {
                 }
                 requiredFontIds={wordFontAssetIds}
                 onSelect={handleCustomFontSelect}
+                onFontsReadyChange={handleCustomFontsReadyChange}
               />
             </div>
             {activeRightTab === "Text" && (
@@ -1727,7 +3156,85 @@ function CaptionEditorContent() {
 
             {/* TEMPLATES TAB INTEGRATED COMPONENT */}
             {activeRightTab === "Templates" && (
-              <TemplatesTab onApplyStyle={applyTemplateStyle} />
+              <>
+                <TemplatesTab
+                  onApplyStyle={applyTemplateStyle}
+                  selectedTemplateId={selectedTemplateId}
+                  templateBusy={templateBusy}
+                  onSelectTemplate={handleTemplateSelection}
+                />
+                {templateBusy && (
+                  <p role="status" className="text-xs text-gray-300">
+                    Saving caption template…
+                  </p>
+                )}
+                {selectedTemplateId === "noun_pop" && (
+                  <section className="space-y-3 rounded-lg border border-[#333] bg-[#1a1a1b] p-3">
+                    <h3 className="text-xs font-semibold text-white">Noun Pop enrichment</h3>
+                    {templateStatus?.status === "queued" || templateStatus?.status === "processing" ? (
+                      <p role="status" className="text-xs text-gray-300">
+                        Preparing Urdu captions…
+                      </p>
+                    ) : null}
+                    {templateError && (
+                      <div role="alert" className="space-y-2 text-xs text-red-300">
+                        <p>{templateError}</p>
+                        <button
+                          type="button"
+                          onClick={handleNounPopRetry}
+                          disabled={templateBusy}
+                          className="rounded border border-red-400/40 px-2 py-1 text-red-200 hover:bg-red-400/10 disabled:opacity-50"
+                        >
+                          Retry enrichment
+                        </button>
+                      </div>
+                    )}
+                    {templateStatus?.status === "completed" &&
+                      !nounPopReady &&
+                      !templateError && (
+                        <p role="status" className="text-xs text-amber-200">
+                          Some captions need enrichment before export. Their timed words remain visible in preview.
+                        </p>
+                      )}
+                    {activeCaption && (
+                      <div className="space-y-2 border-t border-[#333] pt-3">
+                        <label className="block text-[11px] text-gray-400">
+                          Urdu caption
+                          <textarea
+                            dir="rtl"
+                            value={activeCaption.urduText ?? ""}
+                            onChange={(event) =>
+                              updateActiveNounPopCaption({ urduText: event.target.value })
+                            }
+                            className="mt-1 min-h-20 w-full rounded border border-[#444] bg-[#101011] p-2 text-sm text-white"
+                          />
+                        </label>
+                        <label className="block text-[11px] text-gray-400">
+                          Emphasis word
+                          <input
+                            dir="auto"
+                            value={activeCaption.emphasis ?? ""}
+                            onChange={(event) =>
+                              updateActiveNounPopCaption({
+                                emphasis: event.target.value.trim() || null,
+                              })
+                            }
+                            className="mt-1 w-full rounded border border-[#444] bg-[#101011] px-2 py-1.5 text-sm text-white disabled:opacity-50"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!activeCaption.emphasis && activeCaption.emphasisRemoved}
+                          onClick={() => updateActiveNounPopCaption({ emphasis: null })}
+                          className="rounded border border-[#444] px-2 py-1 text-[11px] text-gray-300 hover:bg-[#29292b] disabled:opacity-50"
+                        >
+                          Remove emphasis
+                        </button>
+                      </div>
+                    )}
+                  </section>
+                )}
+              </>
             )}
 
             {/* TRANSITIONS TAB INTEGRATED COMPONENT */}
@@ -1735,6 +3242,21 @@ function CaptionEditorContent() {
               <TransitionsTab
                 activeTransition={activeTransition}
                 setActiveTransition={setActiveTransition}
+              />
+            )}
+            {activeRightTab === "Motion" && (
+              <MotionTab
+                activeLayout={motionLayout}
+                setActiveLayout={setMotionLayout}
+                onResetPositions={resetMotionPositions}
+                hasManualPositions={hasManualMotionPositions}
+                usedStackedFallback={Boolean(currentMotionLayout.result?.usedStackedFallback)}
+                fallbackWordCount={
+                  currentMotionLayout.result?.usedStackedFallback
+                    ? currentMotionLayout.result.placements.length
+                    : 0
+                }
+                layoutError={currentMotionLayout.error}
               />
             )}
           </div>

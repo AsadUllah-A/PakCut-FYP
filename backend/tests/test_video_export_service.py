@@ -1,6 +1,7 @@
 import unittest
 import re
 import json
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -8,18 +9,45 @@ from unittest.mock import patch
 from pydantic import ValidationError
 
 from app.schemas.video import CaptionExportStyle, ExportCaptionSegment, ExportCaptionWord
+from app.services.font_metrics import libass_font_size, resolve_font_face
 from app.services.video_export_service import (
     VideoExportError,
     _font_name,
     _render_style,
     _word_line_indices,
     build_ass,
+    prepare_fonts_dir,
     probe_video_dimensions,
     render_captioned_video,
 )
 
 
 class VideoExportServiceTests(unittest.TestCase):
+    def test_export_style_accepts_each_phase_one_motion_layout_only(self):
+        layout_ids = (
+            "line",
+            "zig-zag",
+            "steps",
+            "stack",
+            "scatter",
+            "wave",
+            "arc",
+            "tilted",
+            "pyramid",
+            "big-small",
+            "edges",
+            "cascade",
+            "circle",
+        )
+        for layout_id in layout_ids:
+            with self.subTest(layout=layout_id):
+                self.assertEqual(
+                    CaptionExportStyle(motion_layout=layout_id).motion_layout,
+                    layout_id,
+                )
+        with self.assertRaises(ValidationError):
+            CaptionExportStyle(motion_layout="around-person")
+
     @patch("app.services.video_export_service.subprocess.run")
     def test_probe_video_dimensions_reads_ffprobe_json(self, run):
         run.return_value.stdout = json.dumps({
@@ -34,6 +62,21 @@ class VideoExportServiceTests(unittest.TestCase):
             command = run.call_args.args[0]
             self.assertIn("json", command)
 
+    @patch("app.services.video_export_service.subprocess.run")
+    def test_probe_video_dimensions_accounts_for_rotation_metadata(self, run):
+        run.return_value.stdout = json.dumps({
+            "streams": [{
+                "width": 1920,
+                "height": 1080,
+                "side_data_list": [{"rotation": 90}],
+            }]
+        })
+        with TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "rotated.mp4"
+            source.write_bytes(b"video")
+
+            self.assertEqual(probe_video_dimensions(source), (1080, 1920))
+
     def test_probe_video_dimensions_rejects_empty_source_file(self):
         with TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "source.mp4"
@@ -41,6 +84,154 @@ class VideoExportServiceTests(unittest.TestCase):
 
             with self.assertRaisesRegex(VideoExportError, "Source video file is empty"):
                 probe_video_dimensions(source)
+
+    def test_ass_geometry_uses_display_pixel_dimensions_and_position_anchors(self):
+        segment = ExportCaptionSegment(
+            start=0,
+            end=1,
+            text="Caption",
+            position_x=25.5,
+            position_y=10,
+        )
+        for width, height, expected in (
+            (1080, 1920, r"\pos(275.4,192)"),
+            (1920, 1080, r"\pos(489.6,108)"),
+        ):
+            with self.subTest(frame=(width, height)):
+                ass = build_ass(
+                    [segment],
+                    CaptionExportStyle(
+                        text_align="left",
+                        active_transition="None",
+                        font_family="Roboto",
+                    ),
+                    width,
+                    height,
+                )
+                self.assertIn(f"PlayResX: {width}", ass)
+                self.assertIn(f"PlayResY: {height}", ass)
+                self.assertIn(r"\an4" + expected, ass)
+
+    def test_motion_export_uses_validated_pixel_placements_per_word(self):
+        word = ExportCaptionWord(
+            id="word-1",
+            word="Layout",
+            start=0,
+            end=1,
+            layout_x_px=500,
+            layout_y_px=400,
+            layout_rotation=0,
+            layout_scale=0.8,
+            layout_width_px=100,
+            layout_height_px=50,
+        )
+        segment = ExportCaptionSegment(
+            start=0,
+            end=1,
+            text="Layout",
+            words=[word],
+        )
+        ass = build_ass(
+            [segment],
+            CaptionExportStyle(
+                motion_layout="line",
+                text_align="left",
+                active_transition="None",
+            ),
+            1000,
+            800,
+        )
+
+        self.assertIn(r"\an5\pos(500,400)", ass)
+        self.assertIn(r"\fscx80\fscy80", ass)
+
+    def test_motion_export_rejects_missing_or_out_of_safe_area_placements(self):
+        with self.assertRaises(ValidationError):
+            ExportCaptionWord(
+                word="Missing",
+                start=0,
+                end=1,
+                layout_x_px=500,
+            )
+
+        missing_segment = ExportCaptionSegment(
+            start=0,
+            end=1,
+            text="Missing",
+            words=[
+                ExportCaptionWord(
+                    id="missing",
+                    word="Missing",
+                    start=0,
+                    end=1,
+                )
+            ],
+        )
+        with self.assertRaisesRegex(VideoExportError, "complete placement"):
+            build_ass(
+                [missing_segment],
+                CaptionExportStyle(motion_layout="line", active_transition="None"),
+                1000,
+                800,
+            )
+
+        segment = ExportCaptionSegment(
+            start=0,
+            end=1,
+            text="Outside",
+            words=[
+                ExportCaptionWord(
+                    id="outside",
+                    word="Outside",
+                    start=0,
+                    end=1,
+                    layout_x_px=20,
+                    layout_y_px=400,
+                    layout_rotation=0,
+                    layout_scale=1,
+                    layout_width_px=100,
+                    layout_height_px=50,
+                )
+            ],
+        )
+        with self.assertRaisesRegex(VideoExportError, "outside the video safe area"):
+            build_ass(
+                [segment],
+                CaptionExportStyle(motion_layout="line", active_transition="None"),
+                1000,
+                800,
+            )
+
+    def test_export_fails_visibly_when_the_requested_font_is_missing(self):
+        with self.assertRaisesRegex(VideoExportError, 'Required caption font is unavailable: Missing Caption Font'):
+            build_ass(
+                [ExportCaptionSegment(start=0, end=1, text="Caption")],
+                CaptionExportStyle(font_family="Missing Caption Font"),
+                1920,
+                1080,
+            )
+
+    def test_uploaded_font_face_takes_precedence_over_packaged_family(self):
+        bundled_font = Path(__file__).resolve().parents[1] / "fonts" / "Roboto.ttf"
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            custom_fonts = root / "custom-fonts"
+            custom_fonts.mkdir()
+            shutil.copy2(bundled_font, custom_fonts / "uploaded.ttf")
+
+            merged = prepare_fonts_dir(
+                root,
+                custom_fonts,
+                font_specs=(("Roboto", 400),),
+            )
+            assert merged is not None
+            face = resolve_font_face("Roboto", bold=False, font_dirs=(merged,))
+
+            self.assertIsNotNone(face)
+            assert face is not None
+            self.assertEqual(face.path.name, "uploaded.ttf")
+            self.assertFalse((merged / "Roboto.ttf").exists())
+
 
     def test_google_font_families_are_written_to_ass_by_family_name(self):
         for family in (
@@ -73,6 +264,11 @@ class VideoExportServiceTests(unittest.TestCase):
 
         self.assertEqual(urdu.font_family, "Noto Sans Arabic")
         self.assertEqual(_render_style(english, "mera naam").font_family, "sans-serif")
+        chrome_urdu = _render_style(
+            CaptionExportStyle(font_family="Arial Black", metallic_effect=True),
+            "میرا نام ہے",
+        )
+        self.assertEqual(chrome_urdu.font_family, "Noto Sans Arabic")
 
         ass = build_ass(
             [
@@ -532,8 +728,15 @@ class VideoExportServiceTests(unittest.TestCase):
 
         self.assertIn("PlayResX: 1080", ass)
         self.assertIn("PlayResY: 1920", ass)
-        self.assertIn("Style: Default,Courier New,85.33", ass)
-        self.assertIn(r"\fnCourier New\fs85.33", ass)
+        expected_size = libass_font_size(
+            48 * 1920 / 1080,
+            "Courier New",
+            bold=False,
+            font_dirs=(Path(__file__).resolve().parents[1] / "fonts",),
+        )
+        expected_size_text = f"{expected_size:.2f}"
+        self.assertIn(f"Style: Default,Courier New,{expected_size_text}", ass)
+        self.assertIn(f"\\fnCourier New\\fs{expected_size_text}", ass)
         self.assertIn(r"\fsp5.33\b0\1c&H332211&", ass)
         self.assertIn(r"\an6", ass)
         self.assertIn(r"\1c&HCCBBAA&", ass)
@@ -568,7 +771,14 @@ class VideoExportServiceTests(unittest.TestCase):
             1080,
         )
 
-        self.assertIn(r"\N", ass)
+        dialogue_texts = [
+            re.sub(r"\{[^}]*\}", "", line).replace("\u200e", "")
+            for line in ass.splitlines()
+            if line.startswith("Dialogue:")
+        ]
+        self.assertTrue(any("one two" in line for line in dialogue_texts))
+        self.assertTrue(any("three four" in line for line in dialogue_texts))
+        self.assertFalse(any("one two three four" in line for line in dialogue_texts))
         self.assertIn(r"\bord4.00", ass)
         self.assertIn(r"\3c&Hefcdab&", ass)
         self.assertIn(r"\shad2.00", ass)
@@ -602,6 +812,59 @@ class VideoExportServiceTests(unittest.TestCase):
         self.assertIn(r"\blur0", dialogue_lines[1])
         self.assertNotIn(r"\blur6.00", dialogue_lines[1])
         self.assertEqual(dialogue_lines[0].split(",", 3)[1:3], dialogue_lines[1].split(",", 3)[1:3])
+
+    def test_build_ass_renders_silver_chrome_as_clipped_text_layers(self):
+        ass = build_ass(
+            [
+                ExportCaptionSegment(
+                    start=0,
+                    end=1,
+                    text="Silver Chrome",
+                    position_x=40,
+                    position_y=60,
+                    words=[
+                        ExportCaptionWord(word="Silver", start=0, end=0.5),
+                        ExportCaptionWord(
+                            word="Chrome",
+                            start=0.5,
+                            end=1,
+                            position_x=70,
+                            position_y=30,
+                            color="#ff0000",
+                        ),
+                    ],
+                )
+            ],
+            CaptionExportStyle(
+                font_family="Arial Black",
+                font_weight=900,
+                text_case="uppercase",
+                metallic_effect=True,
+                text_shadow=True,
+                outline_color="#373d43",
+                outline_width=2,
+                shadow_color="#08090b",
+                shadow_blur=9,
+            ),
+            1920,
+            1080,
+        )
+
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        gradient_dialogues = [line for line in dialogues if r"\clip(" in line]
+        extrusion_dialogues = [line for line in dialogues if line.startswith("Dialogue: 1,")]
+
+        self.assertGreaterEqual(len(gradient_dialogues), 24)
+        self.assertIn("SILVER", ass)
+        self.assertIn("CHROME", ass)
+        self.assertIn(r"\clip(0,", gradient_dialogues[0])
+        self.assertIn(r"\pos(768,648)", gradient_dialogues[0])
+        self.assertTrue(any(r"\pos(1344,324)" in line for line in gradient_dialogues))
+        self.assertTrue(any(r"\1c&H423c36&" in line for line in gradient_dialogues))
+        self.assertTrue(any(r"\1c&Hffffff&" in line for line in gradient_dialogues))
+        self.assertTrue(any(r"\1c&H0000ff&" in line for line in gradient_dialogues))
+        self.assertTrue(any(r"\1c&H3c3630&" in line for line in extrusion_dialogues))
+        self.assertTrue(any(r"\shad2.00\blur9.00" in line for line in dialogues))
 
     def test_build_ass_disables_only_background_fill_at_zero_opacity(self):
         ass = build_ass(
@@ -673,7 +936,7 @@ class VideoExportServiceTests(unittest.TestCase):
             1080,
             1920,
         )
-        self.assertIn(r"\pos(1058,1882)", ass)
+        self.assertIn(r"\pos(1058.4,1881.6)", ass)
         self.assertIn(r"\pos(", ass)
 
     def test_build_ass_supports_additional_transitions(self):

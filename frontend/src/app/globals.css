@@ -175,6 +175,20 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Noto Nastaliq Urdu";
+  src: url("/fonts/NotoNastaliqUrdu.ttf") format("truetype");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Sans Arabic";
+  src: url("/fonts/NotoSansArabic.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 /* PakCut global styles and brand colors */
 :root {
   --pakcut-green: #22c55e;
@@ -262,6 +276,11 @@ input, textarea, [contenteditable="true"] {
   100% { transform: scale(1); }
 }
 
+@keyframes wordPop {
+  from { scale: 0.7; }
+  to { scale: 1; }
+}
+
 @keyframes zoomIn {
   from { transform: scale(0.3); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
@@ -298,6 +317,7 @@ input, textarea, [contenteditable="true"] {
 
 .animate-fade-in { animation: fadeIn 0.25s ease-out forwards; }
 .animate-pop-in { animation: popIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+.animate-word-pop { animation: wordPop 0.12s ease-out both; }
 .animate-zoom-in { animation: zoomIn 0.25s cubic-bezier(0.2, 0, 0, 1) forwards; }
 .animate-focus-in { animation: focusIn 0.25s ease-out forwards; }
 .animate-scale-up { animation: scaleUp 0.2s ease-out forwards; }
