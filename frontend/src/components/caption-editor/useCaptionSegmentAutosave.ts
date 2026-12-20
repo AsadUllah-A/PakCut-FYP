@@ -15,6 +15,7 @@ type Options = {
   enabled: boolean;
   snapshot: CaptionSegmentSnapshot[];
   debounceMs?: number;
+  onSaved?: () => void | Promise<void>;
 };
 
 /**
@@ -33,6 +34,7 @@ export function useCaptionSegmentAutosave({
   enabled,
   snapshot,
   debounceMs = 700,
+  onSaved,
 }: Options) {
   const signature = useMemo(() => snapshotSignature(snapshot), [snapshot]);
   const [status, setStatus] = useState<AutosaveStatus>("idle");
@@ -43,7 +45,7 @@ export function useCaptionSegmentAutosave({
   // null = the server state has not been loaded yet, so nothing may be saved.
   const syncedSignatureRef = useRef<string | null>(null);
   const latestRef = useRef({ snapshot, signature });
-  const optionsRef = useRef({ videoId, jobId, enabled });
+  const optionsRef = useRef({ videoId, jobId, enabled, onSaved });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlightRef = useRef(false);
   const blockedRef = useRef(false);
@@ -99,6 +101,7 @@ export function useCaptionSegmentAutosave({
       syncedSignatureRef.current = latestSignature;
       inFlightRef.current = false;
       setErrorMessage(null);
+      void optionsRef.current.onSaved?.();
 
       if (latestRef.current.signature !== latestSignature) {
         // The user kept editing while this request was in flight.
@@ -129,7 +132,7 @@ export function useCaptionSegmentAutosave({
   // Schedule a save whenever the timeline differs from the last synced state.
   useEffect(() => {
     latestRef.current = { snapshot, signature };
-    optionsRef.current = { videoId, jobId, enabled };
+    optionsRef.current = { videoId, jobId, enabled, onSaved };
 
     if (!enabled || !videoId || !jobId) return;
     const synced = syncedSignatureRef.current;
@@ -147,7 +150,7 @@ export function useCaptionSegmentAutosave({
     if (inFlightRef.current) return;
     updateStatus("pending");
     schedule(debounceMs);
-  }, [snapshot, signature, videoId, jobId, enabled, debounceMs, schedule, clearTimer, updateStatus]);
+  }, [snapshot, signature, videoId, jobId, enabled, onSaved, debounceMs, schedule, clearTimer, updateStatus]);
 
   /** Call whenever the server's version of the captions was just loaded / replaced. */
   const markSynced = useCallback(

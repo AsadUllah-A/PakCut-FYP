@@ -21,6 +21,7 @@ type CustomFontUploadProps = {
   selectedFontId: string | null;
   requiredFontIds?: string[];
   onSelect: (font: FontAsset | null) => void;
+  onFontsReadyChange?: (ready: boolean, error: string | null) => void;
 };
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -41,6 +42,7 @@ export default function CustomFontUpload({
   selectedFontId,
   requiredFontIds = [],
   onSelect,
+  onFontsReadyChange,
 }: CustomFontUploadProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
@@ -82,6 +84,7 @@ export default function CustomFontUpload({
   const loadFonts = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    onFontsReadyChange?.(false, null);
     try {
       const response = await apiFetch<FontAssetListResponse>("/api/videos/fonts");
       setFonts(response.fonts);
@@ -96,15 +99,18 @@ export default function CustomFontUpload({
         (fontId) => !response.fonts.some((font) => font.id === fontId)
       );
       if (missingRequired) {
-        setError("A saved word style uses an uploaded font that is no longer available.");
+        throw new Error("A saved word style uses an uploaded font that is no longer available.");
       }
       await Promise.all(required.map(loadFont));
+      onFontsReadyChange?.(true, null);
     } catch (loadError) {
-      setError(getErrorMessage(loadError, "Uploaded fonts could not be loaded."));
+      const message = getErrorMessage(loadError, "Uploaded fonts could not be loaded.");
+      setError(message);
+      onFontsReadyChange?.(false, message);
     } finally {
       setIsLoading(false);
     }
-  }, [loadFont, onSelect, requiredFontIds, selectedFontId]);
+  }, [loadFont, onFontsReadyChange, onSelect, requiredFontIds, selectedFontId]);
 
   useEffect(() => {
     void loadFonts();
@@ -125,14 +131,19 @@ export default function CustomFontUpload({
     if (!font) {
       if (selectedFontId) unloadFont(selectedFontId);
       onSelect(null);
+      onFontsReadyChange?.(true, null);
       return;
     }
+    onFontsReadyChange?.(false, null);
     try {
       await loadFont(font);
       onSelect(font);
+      onFontsReadyChange?.(true, null);
       setStatus(`${font.display_name} selected.`);
     } catch (loadError) {
-      setError(getErrorMessage(loadError, "The selected font could not be previewed."));
+      const message = getErrorMessage(loadError, "The selected font could not be previewed.");
+      setError(message);
+      onFontsReadyChange?.(false, message);
     }
   };
 

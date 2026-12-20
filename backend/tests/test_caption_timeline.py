@@ -8,6 +8,102 @@ from app.services.caption_timeline import build_timeline_segments
 
 
 class CaptionTimelineTests(unittest.TestCase):
+    def test_enrichment_fields_persist_only_for_the_caption_text_they_describe(self):
+        matching = TimelineSegmentEdit(
+            id="caption-1",
+            start=0,
+            end=1,
+            text="کباب",
+            roman_text="Kabab",
+            urdu_text="کباب",
+            emphasis="Kabab",
+            enriched_from="کباب",
+        )
+        stale = TimelineSegmentEdit(
+            id="caption-2",
+            start=1,
+            end=2,
+            text="چکن",
+            roman_text="Kabab",
+            urdu_text="کباب",
+            emphasis="Kabab",
+            enriched_from="کباب",
+        )
+
+        saved = build_timeline_segments([matching, stale])
+
+        self.assertEqual(saved[0]["roman_text"], "Kabab")
+        self.assertEqual(saved[0]["enriched_from"], "کباب")
+        self.assertNotIn("roman_text", saved[1])
+        self.assertNotIn("urdu_text", saved[1])
+        self.assertNotIn("emphasis", saved[1])
+        self.assertNotIn("enriched_from", saved[1])
+
+    def test_user_emphasis_survives_text_edits_and_removed_state_round_trips(self):
+        edited = TimelineSegmentEdit(
+            id="edited",
+            start=0,
+            end=1,
+            text="new caption",
+            roman_text="stale",
+            urdu_text="پرانا",
+            emphasis="typed word",
+            enriched_from="old caption",
+            emphasis_source="user",
+            emphasis_anchor_word_id="word-1",
+            emphasis_anchor_time=0.25,
+            words=[
+                {
+                    "id": "word-1",
+                    "word": "new",
+                    "start": 0,
+                    "end": 0.5,
+                },
+                {
+                    "id": "word-2",
+                    "word": "caption",
+                    "start": 0.5,
+                    "end": 1,
+                },
+            ],
+        )
+        removed = TimelineSegmentEdit(
+            id="removed",
+            start=1,
+            end=2,
+            text="removed noun",
+            emphasis=None,
+            emphasis_source="user",
+            emphasis_removed=True,
+            emphasis_anchor_word_id="word-3",
+            emphasis_anchor_time=1,
+            words=[
+                {
+                    "id": "word-3",
+                    "word": "removed",
+                    "start": 1,
+                    "end": 1.5,
+                },
+                {
+                    "id": "word-4",
+                    "word": "noun",
+                    "start": 1.5,
+                    "end": 2,
+                },
+            ],
+        )
+
+        saved = build_timeline_segments([edited, removed])
+
+        self.assertEqual(saved[0]["emphasis"], "typed word")
+        self.assertEqual(saved[0]["emphasis_source"], "user")
+        self.assertEqual(saved[0]["emphasis_anchor_word_id"], "word-1")
+        self.assertEqual(saved[0]["emphasis_anchor_time"], 0.25)
+        self.assertNotIn("urdu_text", saved[0])
+        self.assertIsNone(saved[1]["emphasis"])
+        self.assertTrue(saved[1]["emphasis_removed"])
+        self.assertEqual(saved[1]["emphasis_source"], "user")
+
     def test_split_caption_segments_persist_as_adjacent_distinct_segments(self):
         segments = [
             TimelineSegmentEdit(

@@ -22,6 +22,7 @@ export type TimedWord = {
   text: string;
   start: number;
   end: number;
+  position?: { x: number; y: number };
   lineBreakBefore?: boolean;
   lineBreakAfter?: boolean;
   style?: {
@@ -38,6 +39,14 @@ export type TimedCaption = {
   start: number;
   end: number;
   words: TimedWord[];
+  romanText?: string | null;
+  urduText?: string | null;
+  emphasis?: string | null;
+  enrichedFrom?: string | null;
+  emphasisSource?: "auto" | "user" | null;
+  emphasisRemoved?: boolean;
+  emphasisAnchorWordId?: string | null;
+  emphasisAnchorTime?: number | null;
 };
 
 export type LowerReason = "previous" | "media-start";
@@ -56,6 +65,12 @@ export type TimingResult<T> = { caption: T; clampedBy: ClampReason | null };
 export type CaptionSplitResult<T> =
   | { ok: true; captions: T[]; createdCaption: T }
   | { ok: false; error: string };
+export type CaptionMergeResult<T> =
+  | { ok: true; captions: T[]; mergedCaption: T }
+  | { ok: false; error: string };
+export type CaptionWordInsertResult<T> =
+  | { ok: true; caption: T }
+  | { ok: false; error: string };
 
 export const roundTime = (value: number): number => Math.round(value * 1000) / 1000;
 
@@ -69,76 +84,270 @@ export function sortCaptions<T extends TimedCaption>(captions: readonly T[]): T[
   return [...captions].sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
-/** Split a caption immediately before a selected word without changing word timings. */
+/** Merge a caption with the next caption in time while retaining word records. */
+export function mergeCaptionWithNext<T extends TimedCaption>(
+  captions: readonly T[],
+  captionId: string
+): CaptionMergeResult<T> {
+  const sorted = sortCaptions(captions);
+  const index = sorted.findIndex((caption) => caption.id === captionId);
+  if (index < 0) return { ok: false, error: "The selected caption no longer exists." };
+
+  const caption = sorted[index];
+  const nextCaption = sorted[index + 1];
+  if (!nextCaption) return { ok: false, error: "There is no next caption to merge." };
+  if (caption.end > nextCaption.start + EPSILON) {
+    return { ok: false, error: "Overlapping captions cannot be merged safely." };
+  }
+
+  const words = [...caption.words, ...nextCaption.words].sort(
+    (left, right) => left.start - right.start || left.end - right.end
+  );
+  const mergedCaption = {
+    ...caption,
+    end: nextCaption.end,
+    text: words.map((word) => word.text).join(" "),
+    words,
+  };
+  const mergedCaptions = sorted.flatMap((item) =>
+    item.id === caption.id
+      ? [mergedCaption]
+      : item.id === nextCaption.id
+        ? []
+        : [item]
+  );
+
+  return { ok: true, captions: mergedCaptions, mergedCaption };
+}
+
+/** Insert words between a selected word and its neighbor, only when time is available. */
+export function insertWordsAtCaptionGap<T extends TimedCaption>(
+  caption: T,
+  wordId: string,
+  side: "before" | "after",
+  texts: readonly string[],
+  newWordIds: readonly string[]
+): CaptionWordInsertResult<T> {
+  const selectedIndex = caption.words.findIndex((word) => word.id === wordId);
+  if (selectedIndex < 0) return { ok: false, error: "The selected word no longer exists." };
+  if (
+    texts.length === 0 ||
+    texts.some((text) => !text.trim()) ||
+    newWordIds.length !== texts.length ||
+    new Set(newWordIds).size !== newWordIds.length ||
+    newWordIds.some((id) => !id || caption.words.some((word) => word.id === id))
+  ) {
+    return { ok: false, error: "Enter one or more words and create unique word IDs." };
+  }
+
+  const selectedWord = caption.words[selectedIndex];
+  const previousWord = caption.words[selectedIndex - 1];
+  const nextWord = caption.words[selectedIndex + 1];
+  const gapStart =
+    side === "before" ? previousWord?.end ?? caption.start : selectedWord.end;
+  const gapEnd =
+    side === "before" ? selectedWord.start : nextWord?.start ?? caption.end;
+  const step = (gapEnd - gapStart) / texts.length;
+
+  if (step < MIN_WORD_DURATION - EPSILON) {
+    return {
+      ok: false,
+      error: "There is not enough unused time beside this word. Adjust word timings first.",
+    };
+  }
+
+  const {
+    lineBreakBefore: selectedBreakBefore,
+    lineBreakAfter: selectedBreakAfter,
+    ...selectedBase
+  } = selectedWord;
+  const insertedWords = texts.map((text, index) => {
+    const start = roundTime(gapStart + step * index);
+    const end = roundTime(index === texts.length - 1 ? gapEnd : gapStart + step * (index + 1));
+    return {
+      ...selectedBase,
+      id: newWordIds[index],
+      text: text.trim(),
+      start,
+      end,
+      ...(index === 0 && side === "before" && selectedBreakBefore
+        ? { lineBreakBefore: true }
+        : {}),
+      ...(index === 0 && side === "after" && selectedBreakAfter
+        ? { lineBreakBefore: true }
+        : {}),
+    };
+  });
+  const updatedSelectedWord = {
+    ...selectedWord,
+    ...(side === "before" ? { lineBreakBefore: false } : { lineBreakAfter: false }),
+  };
+  const updatedWords = caption.words.map((word, index) =>
+    index === selectedIndex ? updatedSelectedWord : word
+  );
+  updatedWords.splice(selectedIndex + (side === "after" ? 1 : 0), 0, ...insertedWords);
+
+  return {
+    ok: true,
+    caption: {
+      ...caption,
+      text: updatedWords.map((word) => word.text).join(" "),
+      words: updatedWords,
+    },
+  };
+}
+
+/** Replace one word with a phrase while distributing its timing across the words. */
+export function replaceWordTextWithWords<T extends TimedCaption>(
+  caption: T,
+  wordId: string,
+  text: string,
+  additionalWordIds: readonly string[]
+): CaptionWordInsertResult<T> {
+  const selectedIndex = caption.words.findIndex((word) => word.id === wordId);
+  if (selectedIndex < 0) return { ok: false, error: "The selected word no longer exists." };
+
+  const newTexts = text.trim().split(/\s+/u).filter(Boolean);
+  if (newTexts.length === 0 || additionalWordIds.length !== newTexts.length - 1) {
+    return { ok: false, error: "Enter a word or phrase and create unique word IDs." };
+  }
+  if (
+    new Set(additionalWordIds).size !== additionalWordIds.length ||
+    additionalWordIds.some(
+      (id) => !id || caption.words.some((word) => word.id === id)
+    )
+  ) {
+    return { ok: false, error: "Unique word IDs could not be created." };
+  }
+
+  const selectedWord = caption.words[selectedIndex];
+  const startMs = Math.round(selectedWord.start * 1000);
+  const endMs = Math.round(selectedWord.end * 1000);
+  const durationMs = endMs - startMs;
+  if (durationMs < newTexts.length) {
+    return {
+      ok: false,
+      error: "There is not enough time on this word to fit the phrase. Adjust its timing first.",
+    };
+  }
+
+  const {
+    lineBreakBefore: selectedBreakBefore,
+    lineBreakAfter: selectedBreakAfter,
+    position: selectedPosition,
+    ...selectedBase
+  } = selectedWord;
+  const replacementWords = newTexts.map((newText, index) => {
+    const wordStartMs = startMs + Math.floor((durationMs * index) / newTexts.length);
+    const wordEndMs =
+      startMs + Math.floor((durationMs * (index + 1)) / newTexts.length);
+    return {
+      ...selectedBase,
+      id: index === 0 ? selectedWord.id : additionalWordIds[index - 1],
+      text: newText,
+      start: wordStartMs / 1000,
+      end: wordEndMs / 1000,
+      ...(index === 0 && selectedBreakBefore ? { lineBreakBefore: true } : {}),
+      ...(index === newTexts.length - 1 && selectedBreakAfter
+        ? { lineBreakAfter: true }
+        : {}),
+      ...(index === 0 && selectedPosition ? { position: selectedPosition } : {}),
+    };
+  });
+  const words = [
+    ...caption.words.slice(0, selectedIndex),
+    ...replacementWords,
+    ...caption.words.slice(selectedIndex + 1),
+  ];
+
+  return {
+    ok: true,
+    caption: {
+      ...caption,
+      text: words.map((word) => word.text).join(" "),
+      words,
+    },
+  };
+}
+
+/** Isolate a selected word as its own caption without changing word timings. */
 export function splitCaptionAtWord<T extends TimedCaption>(
   captions: readonly T[],
   captionId: string,
   wordId: string,
-  newCaptionId: string
+  newCaptionIds: readonly string[]
 ): CaptionSplitResult<T> {
   const caption = captions.find((item) => item.id === captionId);
   if (!caption) return { ok: false, error: "The selected caption no longer exists." };
-  if (!newCaptionId || captions.some((item) => item.id === newCaptionId)) {
-    return { ok: false, error: "A unique caption ID could not be created." };
-  }
-
   const splitIndex = caption.words.findIndex((word) => word.id === wordId);
   if (splitIndex < 0) return { ok: false, error: "The selected word no longer exists." };
-  if (splitIndex === 0) {
-    return {
-      ok: false,
-      error: "To split near the beginning, select the second word or a later word.",
-    };
-  }
 
   const splitWord = caption.words[splitIndex];
   const beforeWords = caption.words.slice(0, splitIndex);
-  const afterWords = caption.words.slice(splitIndex);
-  const splitTime = splitWord.start;
+  const afterWords = caption.words.slice(splitIndex + 1);
+  const requiredIds = Number(beforeWords.length > 0) + Number(afterWords.length > 0);
+  const uniqueIds = new Set(newCaptionIds);
+  if (
+    newCaptionIds.length < requiredIds ||
+    newCaptionIds.slice(0, requiredIds).some(
+      (id) => !id || captions.some((item) => item.id === id)
+    ) ||
+    uniqueIds.size !== newCaptionIds.length
+  ) {
+    return { ok: false, error: "Unique caption IDs could not be created." };
+  }
 
   if (
-    !Number.isFinite(splitTime) ||
-    splitTime <= caption.start ||
-    splitTime >= caption.end ||
-    splitTime - caption.start < MIN_CAPTION_DURATION ||
-    caption.end - splitTime < MIN_CAPTION_DURATION
+    (beforeWords.length > 0 &&
+      (splitWord.start <= caption.start ||
+        beforeWords.some((word) => word.end > splitWord.start))) ||
+    (afterWords.length > 0 &&
+      (splitWord.end >= caption.end ||
+        afterWords.some((word) => word.start < splitWord.end)))
   ) {
     return {
       ok: false,
-      error: "This split would create a caption shorter than the minimum duration.",
-    };
-  }
-  if (
-    beforeWords.some((word) => word.end > splitTime) ||
-    afterWords.some((word) => word.start < splitTime || word.end > caption.end)
-  ) {
-    return {
-      ok: false,
-      error: "The word timings overlap the split point, so the caption cannot be split safely.",
+      error: "The selected word overlaps adjacent words, so it cannot be isolated safely.",
     };
   }
 
-  const originalCaption = {
+  const selectedCaption: T = {
     ...caption,
-    end: splitTime,
-    text: beforeWords.map((word) => word.text).join(" "),
-    words: beforeWords,
+    id: beforeWords.length > 0 ? newCaptionIds[0] : caption.id,
+    start: beforeWords.length > 0 ? splitWord.start : caption.start,
+    end: afterWords.length > 0 ? splitWord.end : caption.end,
+    text: splitWord.text,
+    words: [splitWord],
   };
-  const createdCaption = {
-    ...caption,
-    id: newCaptionId,
-    start: splitTime,
-    text: afterWords.map((word) => word.text).join(" "),
-    words: afterWords,
-  };
+  const pieces: T[] = [];
+
+  if (beforeWords.length > 0) {
+    pieces.push({
+      ...caption,
+      end: splitWord.start,
+      text: beforeWords.map((word) => word.text).join(" "),
+      words: beforeWords,
+    });
+  }
+  pieces.push(selectedCaption);
+  if (afterWords.length > 0) {
+    pieces.push({
+      ...caption,
+      id: newCaptionIds[beforeWords.length > 0 ? 1 : 0],
+      start: splitWord.end,
+      text: afterWords.map((word) => word.text).join(" "),
+      words: afterWords,
+    });
+  }
+
   const nextCaptions = captions.flatMap((item) =>
-    item.id === captionId ? [originalCaption, createdCaption] : [item]
+    item.id === captionId ? pieces : [item]
   );
 
   return {
     ok: true,
     captions: sortCaptions(nextCaptions),
-    createdCaption,
+    createdCaption: selectedCaption,
   };
 }
 
@@ -402,6 +611,37 @@ export function findFreeSlot(
   return { start: roundTime(start), end: roundTime(end) };
 }
 
+/** Find a free caption slot beginning at the requested time; never moves it later. */
+export function findFreeSlotAtTime(
+  captions: readonly TimedCaption[],
+  atTime: number,
+  mediaDuration: number,
+  desiredDuration = 2
+): { start: number; end: number } | null {
+  if (!Number.isFinite(atTime) || !Number.isFinite(desiredDuration) || desiredDuration <= 0) {
+    return null;
+  }
+  const start = roundTime(Math.max(0, atTime));
+  const mediaEnd =
+    Number.isFinite(mediaDuration) && mediaDuration > 0 ? floorTime(mediaDuration) : Infinity;
+  if (start >= mediaEnd) return null;
+
+  const sorted = sortCaptions(captions);
+  if (
+    sorted.some(
+      (caption) =>
+        start >= caption.start - EPSILON && start < caption.end - EPSILON
+    )
+  ) {
+    return null;
+  }
+
+  const next = sorted.find((caption) => caption.start >= start - EPSILON);
+  const end = Math.min(start + desiredDuration, next?.start ?? Infinity, mediaEnd);
+  if (end - start < MIN_CAPTION_DURATION - EPSILON) return null;
+  return { start, end: roundTime(end) };
+}
+
 // ---------------------------------------------------------------------------
 // Persistence snapshot (what is sent to PUT /captions/timeline)
 // ---------------------------------------------------------------------------
@@ -411,6 +651,14 @@ export type CaptionSegmentSnapshot = {
   start: number;
   end: number;
   text: string;
+  roman_text?: string | null;
+  urdu_text?: string | null;
+  emphasis?: string | null;
+  enriched_from?: string | null;
+  emphasis_source?: "auto" | "user" | null;
+  emphasis_removed?: boolean;
+  emphasis_anchor_word_id?: string | null;
+  emphasis_anchor_time?: number | null;
   words: Array<{
     id: string;
     word: string;
@@ -458,7 +706,29 @@ export function buildSegmentSnapshot(captions: readonly TimedCaption[]): Caption
           });
         }
       }
-      return { id: caption.id, start, end, text: caption.text.trim(), words };
+      return {
+        id: caption.id,
+        start,
+        end,
+        text: caption.text.trim(),
+        ...(caption.romanText !== undefined ? { roman_text: caption.romanText } : {}),
+        ...(caption.urduText !== undefined ? { urdu_text: caption.urduText } : {}),
+        ...(caption.emphasis !== undefined ? { emphasis: caption.emphasis } : {}),
+        ...(caption.enrichedFrom !== undefined ? { enriched_from: caption.enrichedFrom } : {}),
+        ...(caption.emphasisSource !== undefined
+          ? { emphasis_source: caption.emphasisSource }
+          : {}),
+        ...(caption.emphasisRemoved !== undefined
+          ? { emphasis_removed: caption.emphasisRemoved }
+          : {}),
+        ...(caption.emphasisAnchorWordId !== undefined
+          ? { emphasis_anchor_word_id: caption.emphasisAnchorWordId }
+          : {}),
+        ...(caption.emphasisAnchorTime !== undefined
+          ? { emphasis_anchor_time: caption.emphasisAnchorTime }
+          : {}),
+        words,
+      };
     });
 }
 

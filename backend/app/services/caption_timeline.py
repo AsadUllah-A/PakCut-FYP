@@ -100,15 +100,34 @@ def build_timeline_segments(
                 word_data["font_asset_id"] = str(word.font_asset_id)
             words.append(word_data)
 
-        segments.append(
-            {
-                "id": caption.id,
-                "start": start,
-                "end": end,
-                "text": caption.text.strip(),
-                "words": words,
-            }
-        )
+        segment_data: dict[str, Any] = {
+            "id": caption.id,
+            "start": start,
+            "end": end,
+            "text": caption.text.strip(),
+            "words": words,
+        }
+        for field in (
+            "emphasis_source",
+            "emphasis_removed",
+            "emphasis_anchor_word_id",
+            "emphasis_anchor_time",
+        ):
+            value = getattr(caption, field)
+            if value is not None:
+                segment_data[field] = value
+        if caption.enriched_from == caption.text.strip():
+            segment_data.update(
+                {
+                    "roman_text": caption.roman_text,
+                    "urdu_text": caption.urdu_text,
+                    "emphasis": caption.emphasis,
+                    "enriched_from": caption.text.strip(),
+                }
+            )
+        elif caption.emphasis_source == "user" or caption.emphasis_removed:
+            segment_data["emphasis"] = caption.emphasis
+        segments.append(segment_data)
 
     segments.sort(key=lambda item: (item["start"], item["end"]))
     return segments

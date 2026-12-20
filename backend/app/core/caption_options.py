@@ -4,15 +4,17 @@ from enum import StrEnum
 class SpeakingLanguage(StrEnum):
     URDU = "urdu"
     URDU_ENGLISH_MIX = "urdu_english_mix"
+    ENGLISH = "english"
 
 
 class CaptionLanguage(StrEnum):
     URDU = "urdu"
     ROMAN_URDU = "roman_urdu"
+    ENGLISH = "english"
 
 
 def method_for_caption_language(caption_language: CaptionLanguage) -> str:
-    if caption_language is CaptionLanguage.URDU:
+    if caption_language in (CaptionLanguage.URDU, CaptionLanguage.ENGLISH):
         return "direct"
     if caption_language is CaptionLanguage.ROMAN_URDU:
         return "transliterate"

@@ -32,9 +32,21 @@ class CaptionOptionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             format_caption_text("اردو", "invalid")
 
+    @patch("app.services.caption_service.convert_urdu_to_roman")
+    def test_english_route_does_not_call_groq(self, convert):
+        self.assertEqual(
+            format_caption_text("Hello world", CaptionLanguage.ENGLISH),
+            "Hello world",
+        )
+        convert.assert_not_called()
+
     def test_caption_language_maps_to_method(self):
         self.assertEqual(
             resolve_caption_options(None, CaptionLanguage.URDU)[0],
+            "direct",
+        )
+        self.assertEqual(
+            resolve_caption_options(None, CaptionLanguage.ENGLISH)[0],
             "direct",
         )
         self.assertEqual(

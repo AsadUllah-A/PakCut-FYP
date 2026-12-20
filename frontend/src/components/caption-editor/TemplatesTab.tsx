@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties } from "react";
+import { silverChromeTextStyle } from "@/components/caption-editor/captionTextEffects";
+import nounPopConfig from "../../../../shared/caption_templates.json";
 
 export type TemplateStyle = {
   fontFamily: string;
@@ -34,6 +36,7 @@ export type TemplateStyle = {
   shadowBlur?: number;
   borderRadius?: number;
   textShadow?: boolean;
+  metallicEffect?: boolean;
 };
 
 type WordLayout = NonNullable<TemplateStyle["wordLayout"]>;
@@ -79,9 +82,9 @@ const PRESET_STORAGE_KEY = "caption-templates:presets:v1";
 const baseStyle: Partial<TemplateStyle> = {
   fontFamily: "Arial",
   fontWeight: 700,
-  textSize: 38,
+  textSize: 60,
   letterSpacing: 0,
-  lineHeight: 1.2,
+  lineHeight: 1.15,
   textAlign: "center",
   textCase: "none",
   primaryColor: "#ffffff",
@@ -93,11 +96,12 @@ const baseStyle: Partial<TemplateStyle> = {
   backgroundColor: "#000000",
   backgroundOpacity: 0,
   outlineColor: "#000000",
-  outlineWidth: 2,
+  outlineWidth: 4,
   shadowColor: "#000000",
   shadowBlur: 5,
   borderRadius: 6,
-  textShadow: false,
+  textShadow: true,
+  metallicEffect: false,
 };
 
 const templates: Template[] = [
@@ -117,8 +121,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "Arial",
-      fontWeight: 500,
-      textSize: 38,
+      fontWeight: 700,
+      textSize: 58,
       lineHeight: 1.25,
       textAlign: "center",
       textCase: "none",
@@ -150,10 +154,10 @@ const templates: Template[] = [
       decoration: "neon-corners",
     },
     style: {
-      fontFamily: "Arial",
-      fontWeight: 900,
-      textSize: 36,
-      letterSpacing: 1,
+      fontFamily: "Montserrat",
+      fontWeight: 700,
+      textSize: 60,
+      letterSpacing: 0,
       textCase: "uppercase",
       primaryColor: "#35f4ff",
       emphasisColor: "#ed40ff",
@@ -162,13 +166,80 @@ const templates: Template[] = [
       wordLayout: "alternate-color",
       positionY: 72,
       backgroundColor: "#080a20",
-      backgroundOpacity: 35,
+      backgroundOpacity: 0,
       outlineColor: "#101020",
-      outlineWidth: 2,
+      outlineWidth: 3,
       shadowColor: "#00eaff",
       shadowBlur: 18,
       borderRadius: 8,
       textShadow: true,
+    },
+  },
+  {
+    id: "silver-chrome",
+    name: "Silver Chrome",
+    category: "Creative",
+    preview: "MADE TO STAND OUT",
+    accent: "#cbd2d9",
+    description: "Bold chrome lettering with reflective silver, beveled edges, and deep 3D shadows.",
+    tags: ["Metallic", "Chrome", "3D", "Premium"],
+    theme: {
+      background: "linear-gradient(145deg, #30343a, #111316 58%, #08090b)",
+      decoration: "none",
+    },
+    style: {
+      fontFamily: "Arial Black",
+      fontWeight: 900,
+      textSize: 42,
+      letterSpacing: 0.3,
+      lineHeight: 1.12,
+      textAlign: "center",
+      textCase: "uppercase",
+      primaryColor: "#cbd2d9",
+      emphasisColor: "#920a0a",
+      activeTransition: "Fade",
+      wordsPerLine: 3,
+      wordLayout: "uniform",
+      positionY: 78,
+      backgroundOpacity: 0,
+      outlineColor: "#373d43",
+      outlineWidth: 2,
+      shadowColor: "#08090b",
+      shadowBlur: 9,
+      textShadow: true,
+      metallicEffect: true,
+    },
+  },
+  {
+    id: "noun_pop",
+    name: "Noun Pop",
+    category: "Social",
+    label: "NEW",
+    preview: "کباب پہ پگھل جاتے ہیں",
+    accent: "#A81212",
+    description: "Nastaliq Urdu over an oversized Roman Urdu noun.",
+    tags: ["Urdu", "Nastaliq", "Keyword"],
+    theme: {
+      background: "linear-gradient(145deg, #332521, #151213 58%, #08090b)",
+      decoration: "none",
+    },
+    style: {
+      fontFamily: "Noto Nastaliq Urdu",
+      fontWeight: 400,
+      textSize: nounPopConfig.noun_pop.default_text_size,
+      lineHeight: 1.5,
+      textAlign: "center",
+      textCase: "none",
+      primaryColor: "#FFE600",
+      emphasisColor: "#A81212",
+      activeTransition: "None",
+      wordsPerLine: 3,
+      wordLayout: "uniform",
+      positionY: 52,
+      backgroundOpacity: 0,
+      outlineColor: "#000000",
+      outlineWidth: 0,
+      textShadow: false,
     },
   },
   {
@@ -187,9 +258,9 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "monospace",
-      fontWeight: 900,
-      textSize: 48,
-      letterSpacing: -1,
+      fontWeight: 700,
+      textSize: 62,
+      letterSpacing: 0,
       lineHeight: 1.1,
       textCase: "uppercase",
       primaryColor: "#ffffff",
@@ -201,7 +272,7 @@ const templates: Template[] = [
       backgroundColor: "#050505",
       backgroundOpacity: 0,
       outlineColor: "#000000",
-      outlineWidth: 4,
+      outlineWidth: 5,
       shadowColor: "#000000",
       shadowBlur: 3,
       borderRadius: 4,
@@ -221,9 +292,9 @@ const templates: Template[] = [
       decoration: "none",
     },
     style: {
-      fontFamily: "Georgia",
-      fontWeight: 500,
-      textSize: 31,
+      fontFamily: "Merriweather",
+      fontWeight: 700,
+      textSize: 54,
       letterSpacing: 0.5,
       lineHeight: 1.3,
       textCase: "none",
@@ -255,10 +326,10 @@ const templates: Template[] = [
       decoration: "none",
     },
     style: {
-      fontFamily: "Arial Black",
-      fontWeight: 900,
-      textSize: 54,
-      letterSpacing: -1,
+      fontFamily: "Anton",
+      fontWeight: 400,
+      textSize: 84,
+      letterSpacing: 0,
       lineHeight: 1.05,
       textCase: "uppercase",
       primaryColor: "#ffffff",
@@ -270,7 +341,7 @@ const templates: Template[] = [
       backgroundColor: "#000000",
       backgroundOpacity: 0,
       outlineColor: "#000000",
-      outlineWidth: 4,
+      outlineWidth: 6,
       shadowColor: "#000000",
       shadowBlur: 5,
       borderRadius: 4,
@@ -291,10 +362,10 @@ const templates: Template[] = [
       decoration: "bubbles",
     },
     style: {
-      fontFamily: "Arial Black",
-      fontWeight: 900,
-      textSize: 39,
-      letterSpacing: -0.8,
+      fontFamily: "Montserrat",
+      fontWeight: 700,
+      textSize: 62,
+      letterSpacing: 0,
       lineHeight: 1.1,
       textCase: "uppercase",
       primaryColor: "#ff65bd",
@@ -306,7 +377,7 @@ const templates: Template[] = [
       backgroundColor: "#111111",
       backgroundOpacity: 0,
       outlineColor: "#111111",
-      outlineWidth: 5,
+      outlineWidth: 6,
       shadowColor: "#000000",
       shadowBlur: 4,
       borderRadius: 18,
@@ -326,9 +397,9 @@ const templates: Template[] = [
       decoration: "letterbox",
     },
     style: {
-      fontFamily: "Georgia",
-      fontWeight: 400,
-      textSize: 29,
+      fontFamily: "Playfair Display",
+      fontWeight: 700,
+      textSize: 52,
       letterSpacing: 0.5,
       lineHeight: 1.35,
       textCase: "uppercase",
@@ -360,8 +431,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "monospace",
-      fontWeight: 600,
-      textSize: 27,
+      fontWeight: 700,
+      textSize: 48,
       letterSpacing: 0.5,
       lineHeight: 1.3,
       textCase: "uppercase",
@@ -374,7 +445,7 @@ const templates: Template[] = [
       backgroundColor: "#111111",
       backgroundOpacity: 80,
       outlineColor: "#ffffff",
-      outlineWidth: 1,
+      outlineWidth: 0,
       shadowColor: "#000000",
       shadowBlur: 5,
       borderRadius: 2,
@@ -394,8 +465,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "Arial",
-      fontWeight: 600,
-      textSize: 28,
+      fontWeight: 700,
+      textSize: 56,
       letterSpacing: 0,
       lineHeight: 1.3,
       textCase: "none",
@@ -408,7 +479,7 @@ const templates: Template[] = [
       backgroundColor: "#000000",
       backgroundOpacity: 0,
       outlineColor: "#000000",
-      outlineWidth: 2,
+      outlineWidth: 4,
       shadowColor: "#000000",
       shadowBlur: 4,
       borderRadius: 4,
@@ -428,8 +499,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "Arial",
-      fontWeight: 800,
-      textSize: 35,
+      fontWeight: 700,
+      textSize: 56,
       lineHeight: 1.15,
       textCase: "uppercase",
       primaryColor: "#ffffff",
@@ -462,10 +533,10 @@ const templates: Template[] = [
       decoration: "none",
     },
     style: {
-      fontFamily: "Arial Black",
-      fontWeight: 900,
-      textSize: 42,
-      letterSpacing: -0.5,
+      fontFamily: "Montserrat",
+      fontWeight: 700,
+      textSize: 60,
+      letterSpacing: 0,
       lineHeight: 1.15,
       textCase: "uppercase",
       primaryColor: "#ffffff",
@@ -475,9 +546,9 @@ const templates: Template[] = [
       wordLayout: "staggered",
       positionY: 76,
       backgroundColor: "#111111",
-      backgroundOpacity: 15,
+      backgroundOpacity: 0,
       outlineColor: "#000000",
-      outlineWidth: 2,
+      outlineWidth: 5,
       shadowColor: "#000000",
       shadowBlur: 6,
       borderRadius: 8,
@@ -501,8 +572,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "Arial",
-      fontWeight: 800,
-      textSize: 34,
+      fontWeight: 700,
+      textSize: 54,
       letterSpacing: 0,
       lineHeight: 1.2,
       textAlign: "center",
@@ -538,9 +609,9 @@ const templates: Template[] = [
       decoration: "burst",
     },
     style: {
-      fontFamily: "Impact",
-      fontWeight: 900,
-      textSize: 50,
+      fontFamily: "Anton",
+      fontWeight: 400,
+      textSize: 80,
       letterSpacing: 1,
       lineHeight: 1.05,
       textAlign: "center",
@@ -554,7 +625,7 @@ const templates: Template[] = [
       backgroundColor: "#000000",
       backgroundOpacity: 0,
       outlineColor: "#000000",
-      outlineWidth: 6,
+      outlineWidth: 7,
       shadowColor: "#000000",
       shadowBlur: 6,
       borderRadius: 0,
@@ -577,7 +648,7 @@ const templates: Template[] = [
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
-      textSize: 30,
+      textSize: 52,
       letterSpacing: 0,
       lineHeight: 1.3,
       textAlign: "center",
@@ -612,10 +683,10 @@ const templates: Template[] = [
       decoration: "stripes",
     },
     style: {
-      fontFamily: "Arial Black",
-      fontWeight: 900,
-      textSize: 46,
-      letterSpacing: -0.5,
+      fontFamily: "Montserrat",
+      fontWeight: 700,
+      textSize: 62,
+      letterSpacing: 0,
       lineHeight: 1.05,
       textAlign: "center",
       textCase: "uppercase",
@@ -649,10 +720,10 @@ const templates: Template[] = [
       decoration: "gold-frame",
     },
     style: {
-      fontFamily: "Georgia",
-      fontWeight: 500,
-      textSize: 26,
-      letterSpacing: 3,
+      fontFamily: "Playfair Display",
+      fontWeight: 400,
+      textSize: 50,
+      letterSpacing: 2,
       lineHeight: 1.5,
       textAlign: "center",
       textCase: "uppercase",
@@ -686,10 +757,10 @@ const templates: Template[] = [
       decoration: "fog",
     },
     style: {
-      fontFamily: "Georgia",
+      fontFamily: "Playfair Display",
       fontWeight: 700,
-      textSize: 34,
-      letterSpacing: 2,
+      textSize: 58,
+      letterSpacing: 1,
       lineHeight: 1.25,
       textAlign: "center",
       textCase: "uppercase",
@@ -702,7 +773,7 @@ const templates: Template[] = [
       backgroundColor: "#000000",
       backgroundOpacity: 0,
       outlineColor: "#000000",
-      outlineWidth: 3,
+      outlineWidth: 4,
       shadowColor: "#dc2626",
       shadowBlur: 14,
       borderRadius: 0,
@@ -725,7 +796,7 @@ const templates: Template[] = [
     style: {
       fontFamily: "monospace",
       fontWeight: 700,
-      textSize: 28,
+      textSize: 48,
       letterSpacing: 0,
       lineHeight: 1.3,
       textAlign: "left",
@@ -761,8 +832,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "Arial",
-      fontWeight: 800,
-      textSize: 30,
+      fontWeight: 700,
+      textSize: 52,
       letterSpacing: 0.5,
       lineHeight: 1.2,
       textAlign: "left",
@@ -798,10 +869,10 @@ const templates: Template[] = [
       decoration: "confetti",
     },
     style: {
-      fontFamily: "Arial Black",
-      fontWeight: 900,
-      textSize: 38,
-      letterSpacing: -0.5,
+      fontFamily: "Montserrat",
+      fontWeight: 700,
+      textSize: 58,
+      letterSpacing: 0,
       lineHeight: 1.1,
       textAlign: "center",
       textCase: "uppercase",
@@ -835,9 +906,9 @@ const templates: Template[] = [
       decoration: "none",
     },
     style: {
-      fontFamily: "Georgia",
+      fontFamily: "Playfair Display",
       fontWeight: 700,
-      textSize: 34,
+      textSize: 58,
       letterSpacing: 0.5,
       lineHeight: 1.25,
       textAlign: "center",
@@ -851,7 +922,7 @@ const templates: Template[] = [
       backgroundColor: "#000000",
       backgroundOpacity: 0,
       outlineColor: "#2a1020",
-      outlineWidth: 1,
+      outlineWidth: 3,
       shadowColor: "#ff5e7e",
       shadowBlur: 16,
       borderRadius: 0,
@@ -875,8 +946,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "Arial",
-      fontWeight: 800,
-      textSize: 32,
+      fontWeight: 700,
+      textSize: 54,
       textCase: "uppercase",
       primaryColor: "#0f172a",
       emphasisColor: "#059669",
@@ -905,10 +976,10 @@ const templates: Template[] = [
       decoration: "stripes",
     },
     style: {
-      fontFamily: "Impact",
-      fontWeight: 900,
-      textSize: 52,
-      letterSpacing: 1,
+      fontFamily: "Anton",
+      fontWeight: 400,
+      textSize: 82,
+      letterSpacing: 0,
       lineHeight: 1.05,
       textCase: "uppercase",
       primaryColor: "#ffffff",
@@ -918,7 +989,7 @@ const templates: Template[] = [
       wordLayout: "alternate-color",
       positionY: 74,
       outlineColor: "#000000",
-      outlineWidth: 5,
+      outlineWidth: 7,
       shadowBlur: 0,
       borderRadius: 0,
     },
@@ -939,7 +1010,7 @@ const templates: Template[] = [
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
-      textSize: 30,
+      textSize: 50,
       letterSpacing: 1.5,
       textCase: "uppercase",
       primaryColor: "#ffffff",
@@ -969,9 +1040,9 @@ const templates: Template[] = [
       decoration: "bubbles",
     },
     style: {
-      fontFamily: "Georgia",
-      fontWeight: 600,
-      textSize: 34,
+      fontFamily: "Playfair Display",
+      fontWeight: 700,
+      textSize: 58,
       letterSpacing: 1,
       lineHeight: 1.3,
       textCase: "none",
@@ -981,11 +1052,12 @@ const templates: Template[] = [
       wordsPerLine: 3,
       wordLayout: "last-pop",
       positionY: 78,
-      outlineWidth: 0,
+      outlineWidth: 3,
       shadowColor: "#a78bfa",
       shadowBlur: 16,
       borderRadius: 0,
       textShadow: true,
+      outlineColor: "#2e1065",
     },
   },
   {
@@ -1003,8 +1075,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "monospace",
-      fontWeight: 800,
-      textSize: 30,
+      fontWeight: 700,
+      textSize: 50,
       letterSpacing: 2,
       textCase: "uppercase",
       primaryColor: "#facc15",
@@ -1034,9 +1106,9 @@ const templates: Template[] = [
       decoration: "letterbox",
     },
     style: {
-      fontFamily: "Georgia",
+      fontFamily: "Merriweather",
       fontWeight: 400,
-      textSize: 30,
+      textSize: 52,
       letterSpacing: 0.5,
       lineHeight: 1.35,
       textCase: "lowercase",
@@ -1047,7 +1119,7 @@ const templates: Template[] = [
       wordLayout: "uniform",
       positionY: 82,
       outlineColor: "#1a140a",
-      outlineWidth: 1,
+      outlineWidth: 3,
       shadowBlur: 0,
       borderRadius: 0,
     },
@@ -1066,9 +1138,9 @@ const templates: Template[] = [
       decoration: "confetti",
     },
     style: {
-      fontFamily: "Arial Black",
-      fontWeight: 900,
-      textSize: 34,
+      fontFamily: "Montserrat",
+      fontWeight: 700,
+      textSize: 56,
       letterSpacing: 0,
       textCase: "uppercase",
       primaryColor: "#ffffff",
@@ -1099,8 +1171,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "Arial",
-      fontWeight: 500,
-      textSize: 30,
+      fontWeight: 700,
+      textSize: 56,
       letterSpacing: 0.5,
       textCase: "none",
       primaryColor: "#ffffff",
@@ -1109,7 +1181,7 @@ const templates: Template[] = [
       wordsPerLine: 4,
       wordLayout: "last-pop",
       positionY: 80,
-      outlineWidth: 0,
+      outlineWidth: 4,
       shadowBlur: 6,
       textShadow: true,
       borderRadius: 0,
@@ -1130,8 +1202,8 @@ const templates: Template[] = [
     },
     style: {
       fontFamily: "Arial",
-      fontWeight: 800,
-      textSize: 36,
+      fontWeight: 700,
+      textSize: 58,
       letterSpacing: 2,
       textCase: "uppercase",
       primaryColor: "#e0f2fe",
@@ -1141,7 +1213,7 @@ const templates: Template[] = [
       wordLayout: "center-pop",
       positionY: 76,
       outlineColor: "#082f49",
-      outlineWidth: 2,
+      outlineWidth: 4,
       shadowColor: "#38bdf8",
       shadowBlur: 16,
       textShadow: true,
@@ -1162,9 +1234,9 @@ const templates: Template[] = [
       decoration: "podcast-tag",
     },
     style: {
-      fontFamily: "Arial Black",
-      fontWeight: 900,
-      textSize: 36,
+      fontFamily: "Montserrat",
+      fontWeight: 700,
+      textSize: 58,
       letterSpacing: 0,
       textCase: "uppercase",
       primaryColor: "#ffffff",
@@ -1196,7 +1268,7 @@ const templates: Template[] = [
     style: {
       fontFamily: "Arial",
       fontWeight: 400,
-      textSize: 26,
+      textSize: 50,
       letterSpacing: 1,
       lineHeight: 1.4,
       textCase: "lowercase",
@@ -1206,7 +1278,7 @@ const templates: Template[] = [
       wordsPerLine: 4,
       wordLayout: "uniform",
       positionY: 86,
-      outlineWidth: 0,
+      outlineWidth: 3,
       shadowBlur: 5,
       textShadow: true,
       borderRadius: 0,
@@ -1226,9 +1298,9 @@ const templates: Template[] = [
       decoration: "live",
     },
     style: {
-      fontFamily: "Impact",
-      fontWeight: 900,
-      textSize: 50,
+      fontFamily: "Anton",
+      fontWeight: 400,
+      textSize: 78,
       letterSpacing: 0.5,
       lineHeight: 1.05,
       textCase: "uppercase",
@@ -1239,7 +1311,7 @@ const templates: Template[] = [
       wordLayout: "first-pop",
       positionY: 74,
       outlineColor: "#450a0a",
-      outlineWidth: 4,
+      outlineWidth: 6,
       shadowColor: "#ef4444",
       shadowBlur: 12,
       textShadow: true,
@@ -1659,13 +1731,14 @@ function TemplatePreview({ template }: { template: Template }) {
                   key={`${template.id}-${rowIndex}-${wordIndex}`}
                   style={{
                     display: "inline-block",
-                    color: visual.color,
                     fontSize: `${(basePx * visual.scale).toFixed(1)}px`,
                     fontWeight: visual.weight,
                     transform: visual.offsetY
                       ? `translateY(${visual.offsetY}px)`
                       : undefined,
-                    textShadow,
+                    ...(style.metallicEffect
+                      ? silverChromeTextStyle()
+                      : { color: visual.color, textShadow }),
                     maxWidth: "100%",
                     overflowWrap: "anywhere",
                   }}
@@ -1690,14 +1763,19 @@ function TemplatePreview({ template }: { template: Template }) {
 export default function TemplatesTab({
   onApplyStyle,
   currentStyle,
+  selectedTemplateId,
+  onSelectTemplate,
+  templateBusy,
 }: {
   onApplyStyle: (style: Partial<TemplateStyle>) => void;
   currentStyle?: Partial<TemplateStyle>;
+  selectedTemplateId: string | null;
+  onSelectTemplate: (templateId: string | null) => Promise<boolean>;
+  templateBusy: boolean;
 }) {
   const [presets, setPresets] = useState<SavedPreset[]>([]);
   const [presetsHydrated, setPresetsHydrated] = useState(false);
   const [category, setCategory] = useState("All");
-  const [selectedId, setSelectedId] = useState("");
   const [showPresets, setShowPresets] = useState(true);
 
   // Load saved presets once on the client (avoids SSR/hydration mismatch).
@@ -1721,9 +1799,10 @@ export default function TemplatesTab({
       ? templates
       : templates.filter((template) => template.category === category);
 
-  const handleApply = (template: Template) => {
-    setSelectedId(template.id);
-    onApplyStyle(resolveStyle(template));
+  const handleApply = async (template: Template) => {
+    const removing = selectedTemplateId === template.id;
+    if (!(await onSelectTemplate(removing ? null : template.id))) return;
+    onApplyStyle(removing ? baseStyle : resolveStyle(template));
   };
 
   const handleSavePreset = () => {
@@ -1744,8 +1823,8 @@ export default function TemplatesTab({
     setPresets((previous) => previous.filter((_, i) => i !== index));
   };
 
-  const handleApplyPreset = (preset: SavedPreset) => {
-    setSelectedId("");
+  const handleApplyPreset = async (preset: SavedPreset) => {
+    if (!(await onSelectTemplate(null))) return;
     onApplyStyle({ ...preset.style });
   };
 
@@ -1864,7 +1943,7 @@ export default function TemplatesTab({
         {/* Template cards */}
         <div className="grid grid-cols-1 gap-2.5">
           {filteredTemplates.map((template) => {
-            const selected = selectedId === template.id;
+            const selected = selectedTemplateId === template.id;
             const resolved = resolveStyle(template);
 
             return (
@@ -1872,7 +1951,9 @@ export default function TemplatesTab({
                 type="button"
                 key={template.id}
                 onClick={() => handleApply(template)}
+                disabled={templateBusy}
                 aria-pressed={selected}
+                aria-label={`${selected ? "Remove" : "Apply"} ${template.name} template`}
                 className={`group min-w-0 overflow-hidden rounded-xl border text-left transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
                   selected
                     ? "border-green-400 ring-1 ring-green-400/40"

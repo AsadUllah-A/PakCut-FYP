@@ -46,6 +46,14 @@ class CaptionSegment(BaseModel):
     start: float = Field(..., ge=0)
     end: float = Field(..., gt=0)
     text: str = Field(..., min_length=1)
+    roman_text: str | None = Field(None, min_length=1, max_length=4000)
+    urdu_text: str | None = Field(None, min_length=1, max_length=4000)
+    emphasis: str | None = Field(None, min_length=1, max_length=200)
+    enriched_from: str | None = Field(None, min_length=1, max_length=4000)
+    emphasis_source: Literal["auto", "user"] | None = None
+    emphasis_removed: bool = False
+    emphasis_anchor_word_id: str | None = Field(None, min_length=1, max_length=128)
+    emphasis_anchor_time: float | None = Field(None, ge=0, allow_inf_nan=False)
     words: list[CaptionWord] = Field(default_factory=list)
 
 
@@ -142,6 +150,14 @@ class TimelineSegmentEdit(BaseModel):
     start: float = Field(..., ge=0, allow_inf_nan=False)
     end: float = Field(..., gt=0, allow_inf_nan=False)
     text: str = Field(..., min_length=1, max_length=TIMELINE_MAX_TEXT_CHARS)
+    roman_text: str | None = Field(None, min_length=1, max_length=TIMELINE_MAX_TEXT_CHARS)
+    urdu_text: str | None = Field(None, min_length=1, max_length=TIMELINE_MAX_TEXT_CHARS)
+    emphasis: str | None = Field(None, min_length=1, max_length=TIMELINE_MAX_WORD_CHARS)
+    enriched_from: str | None = Field(None, min_length=1, max_length=TIMELINE_MAX_TEXT_CHARS)
+    emphasis_source: Literal["auto", "user"] | None = None
+    emphasis_removed: bool = False
+    emphasis_anchor_word_id: str | None = Field(None, min_length=1, max_length=128)
+    emphasis_anchor_time: float | None = Field(None, ge=0, allow_inf_nan=False)
     words: list[TimelineWordEdit] = Field(
         default_factory=list, max_length=TIMELINE_MAX_WORDS_PER_SEGMENT
     )
@@ -180,6 +196,24 @@ class TimelineSegmentEdit(BaseModel):
                     f"Caption '{self.id}': words must be in chronological order"
                 )
             previous_start = word.start
+
+        if self.enriched_from is not None and self.enriched_from != self.text:
+            self.roman_text = None
+            self.urdu_text = None
+            if self.emphasis_source != "user":
+                self.emphasis = None
+                self.emphasis_source = None
+                self.emphasis_anchor_word_id = None
+                self.emphasis_anchor_time = None
+            self.enriched_from = None
+        if self.emphasis_removed:
+            self.emphasis = None
+            self.emphasis_source = "user"
+        elif self.emphasis_source == "user" and self.emphasis:
+            self.emphasis = self.emphasis.strip()
+            if not self.emphasis:
+                self.emphasis = None
+                self.emphasis_removed = True
         return self
 
 
@@ -200,16 +234,30 @@ class CaptionTimelineSaveResponse(BaseModel):
     updated_at: datetime
 
 
+class CaptionTemplateSelectionRequest(BaseModel):
+    template_id: str | None = Field(None, min_length=1, max_length=64)
+
+
+class CaptionEnrichmentJobResponse(BaseModel):
+    video_id: str
+    template_id: str | None
+    job_id: str | None = None
+    status: Literal["queued", "processing", "completed", "failed"]
+    attempts: int = 0
+    error: str | None = None
+    updated_at: datetime | None = None
+
+
 # ==========================================
 # EXPORT SCHEMAS (Active Transition Support)
 # ==========================================
 
 class CaptionExportStyle(BaseModel):
-    font_family: str = "sans-serif"
-    font_weight: int = 700
-    text_size: float = 38.0
+    font_family: str = "Arial"
+    font_weight: int = 800
+    text_size: float = 44.0
     letter_spacing: float = 0.0
-    line_height: float = 1.1
+    line_height: float = 1.2
     text_align: str = "center"
     text_case: str = "none"
     primary_color: str = "#FFFFFF"

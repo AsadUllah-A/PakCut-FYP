@@ -542,8 +542,11 @@ def format_caption_text(
             f"Unsupported caption language: {caption_language}"
         ) from exc
 
-    if language is CaptionLanguage.URDU:
-        logger.info("Caption language route selected: Urdu; Groq skipped")
+    if language in (CaptionLanguage.URDU, CaptionLanguage.ENGLISH):
+        logger.info(
+            "Caption language route selected: %s; Groq skipped",
+            language.value,
+        )
         return text
 
     logger.info("Caption language route selected: Roman Urdu; using Groq")
@@ -628,6 +631,12 @@ def select_deepgram_configuration(
         return DeepgramConfiguration(
             model=model,
             language="ur",
+            code_switching_supported=False,
+        )
+    if selected_language is SpeakingLanguage.ENGLISH:
+        return DeepgramConfiguration(
+            model=model,
+            language="en",
             code_switching_supported=False,
         )
 

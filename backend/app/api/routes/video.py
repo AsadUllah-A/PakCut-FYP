@@ -35,6 +35,7 @@ from app.services.r2_service import (
     upload_file_to_r2,
 )
 from app.services.font_service import FontValidationError, validate_font
+from app.services.caption_enrichment import emphasis_is_whole_word
 from app.services.video_export_service import (
     VideoExportError,
     build_ass,
@@ -425,7 +426,7 @@ async def export_captioned_video(
     user_id = str(current_user.id)
     response = (
         supabase.table("videos")
-        .select("id, storage_path, file_name, status")
+        .select("id, storage_path, file_name, status, template_id")
         .eq("id", video_id)
         .eq("user_id", user_id)
         .maybe_single()
@@ -435,6 +436,41 @@ async def export_captioned_video(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found or unauthorized.")
     if response.data.get("status") != "uploaded" or not response.data.get("storage_path"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Video upload is not complete.")
+    template_id = response.data.get("template_id")
+    if template_id == "noun_pop":
+        if any(
+            not caption.urdu_text
+            or caption.enriched_from != caption.text
+            or (
+                caption.emphasis_source != "user"
+                and not caption.emphasis_removed
+                and caption.emphasis is not None
+                and not caption.roman_text
+            )
+            for caption in payload.captions
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Noun Pop enrichment is incomplete. Retry enrichment before exporting.",
+            )
+        payload.captions = [
+            caption.model_copy(
+                update={
+                    "emphasis": caption.emphasis
+                    if caption.emphasis_source == "user"
+                    or caption.emphasis_removed
+                    or (
+                        caption.emphasis
+                    and caption.roman_text
+                    and emphasis_is_whole_word(
+                        caption.roman_text, caption.emphasis
+                    )
+                    )
+                    else None
+                }
+            )
+            for caption in payload.captions
+        ]
     font_ids = {
         str(word.font_asset_id)
         for caption in payload.captions
@@ -508,6 +544,20 @@ async def export_captioned_video(
                     )
                     for caption in payload.captions
                 ]
+                font_specs = [
+                    (export_style.font_family, export_style.font_weight),
+                    ("Noto Sans Arabic", 400),
+                ]
+                font_specs.extend(
+                    (word.font_family or export_style.font_family,
+                     word.font_weight or export_style.font_weight)
+                    for caption in export_captions
+                    for word in caption.words
+                )
+                if template_id == "noun_pop":
+                    font_specs.extend(
+                        [("Anton", 400), ("Noto Nastaliq Urdu", 400)]
+                    )
                 video_width, video_height = probe_video_dimensions(source, get_settings().ffprobe_binary)
                 if payload.video_meta and (
                     payload.video_meta.width != video_width or payload.video_meta.height != video_height
@@ -524,7 +574,11 @@ async def export_captioned_video(
                     )
                 # Custom font + packaged fonts in one directory, used by BOTH the size calibration
                 # in build_ass and libass (fontsdir) so they read the very same font files.
-                merged_fonts_dir = prepare_fonts_dir(directory, fonts_dir)
+                merged_fonts_dir = prepare_fonts_dir(
+                    directory,
+                    fonts_dir,
+                    font_specs=font_specs if payload.captions else (),
+                )
                 ass_file = None
                 if payload.captions:
                     ass_file = directory / "captions.ass"
@@ -535,6 +589,7 @@ async def export_captioned_video(
                             video_width,
                             video_height,
                             font_dirs=(merged_fonts_dir,) if merged_fonts_dir else None,
+                            template_id=template_id,
                         ),
                         encoding="utf-8",
                     )

@@ -102,6 +102,12 @@ class CaptionServiceTests(unittest.TestCase):
         self.assertEqual(configuration.language, "ur")
         self.assertFalse(configuration.code_switching_supported)
 
+    def test_select_deepgram_configuration_uses_english_model(self):
+        configuration = select_deepgram_configuration("english", "nova-3")
+        self.assertEqual(configuration.model, "nova-3")
+        self.assertEqual(configuration.language, "en")
+        self.assertFalse(configuration.code_switching_supported)
+
     def test_deepgram_permission_errors_are_not_retried(self):
         client = MagicMock()
         client.listen.v1.media.transcribe_file.side_effect = RuntimeError(

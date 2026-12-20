@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class ExportCaptionWord(BaseModel):
+    id: str | None = Field(None, min_length=1, max_length=128)
     word: str = Field(..., min_length=1)
     start: float = Field(..., ge=0)
     end: float = Field(..., gt=0)
@@ -18,14 +19,48 @@ class ExportCaptionWord(BaseModel):
     font_asset_id: UUID | None = None
     line_break_before: bool = False
     line_break_after: bool = False
+    layout_x_px: float | None = Field(None, ge=0, allow_inf_nan=False)
+    layout_y_px: float | None = Field(None, ge=0, allow_inf_nan=False)
+    layout_rotation: float | None = Field(None, ge=-360, le=360, allow_inf_nan=False)
+    layout_scale: float | None = Field(None, gt=0, le=1, allow_inf_nan=False)
+    layout_width_px: float | None = Field(None, gt=0, allow_inf_nan=False)
+    layout_height_px: float | None = Field(None, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_layout_placement(self) -> "ExportCaptionWord":
+        placement = (
+            self.layout_x_px,
+            self.layout_y_px,
+            self.layout_rotation,
+            self.layout_scale,
+            self.layout_width_px,
+            self.layout_height_px,
+        )
+        if any(value is not None for value in placement) and any(
+            value is None for value in placement
+        ):
+            raise ValueError("Motion placement must include coordinates, scale, and dimensions")
+        return self
 
 
 class ExportCaptionSegment(BaseModel):
     start: float = Field(..., ge=0)
     end: float = Field(..., gt=0)
     text: str = Field(..., min_length=1)
+    roman_text: str | None = Field(None, min_length=1, max_length=4000)
+    urdu_text: str | None = Field(None, min_length=1, max_length=4000)
+    emphasis: str | None = Field(None, min_length=1, max_length=200)
+    enriched_from: str | None = Field(None, min_length=1, max_length=4000)
+    emphasis_source: Literal["auto", "user"] | None = None
+    emphasis_removed: bool = False
+    emphasis_anchor_word_id: str | None = Field(None, min_length=1, max_length=128)
+    emphasis_anchor_time: float | None = Field(None, ge=0, allow_inf_nan=False)
     position_x: float | None = None
     position_y: float | None = None
+    noun_position_x: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    noun_position_y: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    emphasis_position_x: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    emphasis_position_y: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
     words: list[ExportCaptionWord] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -47,11 +82,11 @@ class ExportCaptionSegment(BaseModel):
 class CaptionExportStyle(BaseModel):
     custom_font_id: UUID | None = None
     caption_direction: Literal["ltr", "rtl", "auto"] = "auto"
-    font_family: str = "sans-serif"
+    font_family: str = "Arial"
     font_weight: int = 700
-    text_size: float = 38.0
+    text_size: float = 60.0
     letter_spacing: float = 0.0
-    line_height: float = 1.1
+    line_height: float = 1.2
     text_align: Literal["left", "center", "right"] = "center"
     text_case: Literal["none", "uppercase", "lowercase"] = "none"
     primary_color: str = "#FFFFFF"
@@ -78,11 +113,12 @@ class CaptionExportStyle(BaseModel):
         description="Frontend opacity percentage from 0 to 100.",
     )
     outline_color: str = "#000000"
-    outline_width: float = 2
+    outline_width: float = 4
     shadow_color: str = "#000000"
     shadow_blur: float = 5
     border_radius: float = 6
-    text_shadow: bool = False
+    text_shadow: bool = True
+    metallic_effect: bool = False
     caption_position_x: float = 50.0
     caption_position_y: float = 80.0
     active_transition: Literal[
@@ -98,6 +134,24 @@ class CaptionExportStyle(BaseModel):
         "Bounce",
         "Word Pop",
     ] = "Fade"
+    motion_layout: Literal[
+        "line",
+        "zig-zag",
+        "steps",
+        "stack",
+        "scatter",
+        "wave",
+        "arc",
+        "tilted",
+        "pyramid",
+        "big-small",
+        "edges",
+        "cascade",
+        "circle",
+    ] | None = None
+    motion_seed: int = Field(0, ge=0, le=4294967295)
+    motion_safe_inset_ratio: float = Field(0.05, ge=0, le=0.2, allow_inf_nan=False)
+    motion_word_gap_em: float = Field(0.2, ge=0, le=2, allow_inf_nan=False)
 
 class VideoMeta(BaseModel):
     """Frame size the editor displayed. Diagnostic only: the server re-probes the real file
@@ -134,7 +188,7 @@ class FontAssetListResponse(BaseModel):
 
 class PositionItem(BaseModel):
     id: str
-    scope: Literal["group", "word"]
+    scope: Literal["group", "word", "noun", "emphasis"]
     x: float
     y: float
 
