@@ -1,3 +1,4 @@
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -15,20 +16,43 @@ def create_app() -> FastAPI:
         version="1.0.0",
     )
 
-    # 1. Ensure CORS Origins include Localhost, Local IPs, and Wildcards for Dev
-    cors_origins = list(settings.cors_origins_list) if hasattr(settings, "cors_origins_list") else []
-    if not cors_origins or "*" in cors_origins:
-        cors_origins = [
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://192.168.56.1:3000",
-        ]
+    # CORS configuration for local development and production
+    configured_origins = (
+        list(settings.cors_origins_list)
+        if hasattr(settings, "cors_origins_list")
+        else []
+    )
+
+    # Remove wildcard because credentials are enabled
+    cors_origins = [
+        origin.strip().rstrip("/")
+        for origin in configured_origins
+        if origin.strip() != "*"
+    ]
+
+    # Allowed frontend origins
+    cors_origins.extend([
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://192.168.56.1:3000",
+        "https://pakcut.vercel.app",
+    ])
+
+    # Remove duplicate origins
+    cors_origins = list(dict.fromkeys(cors_origins))
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+        allow_methods=[
+            "GET",
+            "POST",
+            "PUT",
+            "DELETE",
+            "OPTIONS",
+            "PATCH",
+        ],
         allow_headers=["*"],
         expose_headers=["*"],
     )
@@ -37,7 +61,7 @@ def create_app() -> FastAPI:
     async def root():
         return {"message": "PakCut API is running"}
 
-    # 2. Include Routers
+    # Register API routers
     app.include_router(auth_router)
     app.include_router(videos_router)
     app.include_router(captions_router)
