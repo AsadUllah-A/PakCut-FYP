@@ -35,7 +35,7 @@ def create_app() -> FastAPI:
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://192.168.56.1:3000",
-        "https://pakcut.vercel.app,
+        "https://pakcut.vercel.app",
         "https://pakcut-fyp-frontend-git-main-pak-cut.vercel.app",
     ])
 
