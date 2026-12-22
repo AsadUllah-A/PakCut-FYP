@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { silverChromeTextStyle } from "@/components/caption-editor/captionTextEffects";
 import nounPopConfig from "../../../../shared/caption_templates.json";
 
@@ -41,37 +41,17 @@ export type TemplateStyle = {
 
 type WordLayout = NonNullable<TemplateStyle["wordLayout"]>;
 
-type PreviewDecorationType =
-  | "none"
-  | "neon-corners"
-  | "pixels"
-  | "bubbles"
-  | "archive"
-  | "podcast-tag"
-  | "letterbox"
-  | "live"
-  | "terminal"
-  | "stripes"
-  | "confetti"
-  | "notebook"
-  | "gold-frame"
-  | "burst"
-  | "fog";
-
 type Template = {
   id: string;
   name: string;
   category: string;
   label?: "NEW" | "POPULAR";
   preview: string;
+  /** Preview-only: oversized word drawn behind the caption (Noun Pop). */
+  previewKeyword?: string;
   accent: string;
   description: string;
   tags: string[];
-  /** Preview-only visuals (card background + overlay decoration). */
-  theme: {
-    background: string;
-    decoration: PreviewDecorationType;
-  };
   style: Partial<TemplateStyle>;
 };
 
@@ -115,10 +95,6 @@ const templates: Template[] = [
     accent: "#d6e8ca",
     description: "Elegant glass captions with a soft, clean finish.",
     tags: ["Glass", "Clean", "Modern"],
-    theme: {
-      background: "linear-gradient(135deg, #526454, #26352d 55%, #131d19)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -148,11 +124,6 @@ const templates: Template[] = [
     accent: "#35f4ff",
     description: "Cyberpunk colors with glowing highlighted words.",
     tags: ["Neon", "Glow", "Cyber"],
-    theme: {
-      background:
-        "radial-gradient(ellipse at 50% 45%, #402065 0%, #15142d 45%, #080b15 100%)",
-      decoration: "neon-corners",
-    },
     style: {
       fontFamily: "Montserrat",
       fontWeight: 700,
@@ -183,10 +154,6 @@ const templates: Template[] = [
     accent: "#cbd2d9",
     description: "Bold chrome lettering with reflective silver, beveled edges, and deep 3D shadows.",
     tags: ["Metallic", "Chrome", "3D", "Premium"],
-    theme: {
-      background: "linear-gradient(145deg, #30343a, #111316 58%, #08090b)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Arial Black",
       fontWeight: 900,
@@ -216,13 +183,10 @@ const templates: Template[] = [
     category: "Social",
     label: "NEW",
     preview: "یہ زبردست ہے",
+    previewKeyword: "ZABARDAST",
     accent: "#A81212",
     description: "Nastaliq Urdu over an oversized Roman Urdu noun.",
     tags: ["Urdu", "Nastaliq", "Keyword"],
-    theme: {
-      background: "linear-gradient(145deg, #332521, #151213 58%, #08090b)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Noto Nastaliq Urdu",
       fontWeight: 400,
@@ -251,11 +215,6 @@ const templates: Template[] = [
     accent: "#55ff70",
     description: "Retro gaming typography with oversized words.",
     tags: ["Retro", "Gaming", "Bold"],
-    theme: {
-      background:
-        "radial-gradient(ellipse at 25% 20%, #4521a1 0%, #16152d 45%, #090b12 100%)",
-      decoration: "pixels",
-    },
     style: {
       fontFamily: "monospace",
       fontWeight: 700,
@@ -287,10 +246,6 @@ const templates: Template[] = [
     accent: "#ffd879",
     description: "Warm vintage typography with a cinematic feel.",
     tags: ["VHS", "Vintage", "Warm"],
-    theme: {
-      background: "linear-gradient(135deg, #655037, #29271e 45%, #151716)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Merriweather",
       fontWeight: 700,
@@ -321,10 +276,6 @@ const templates: Template[] = [
     accent: "#ffe600",
     description: "Oversized center words for hooks and reactions.",
     tags: ["Bold Pop", "Kinetic", "Hook"],
-    theme: {
-      background: "linear-gradient(135deg, #2a2114, #111315 55%, #44331c)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Anton",
       fontWeight: 400,
@@ -356,11 +307,6 @@ const templates: Template[] = [
     accent: "#ff64bf",
     description: "Playful colors, punchy words and energetic captions.",
     tags: ["Funny", "Colorful", "Bouncy"],
-    theme: {
-      background:
-        "radial-gradient(ellipse at 50% 15%, #6a3769, #272039 60%, #111219)",
-      decoration: "bubbles",
-    },
     style: {
       fontFamily: "Montserrat",
       fontWeight: 700,
@@ -392,10 +338,6 @@ const templates: Template[] = [
     accent: "#f5e9d7",
     description: "Elegant serif typography for storytelling videos.",
     tags: ["Classic", "Drama", "Elegant"],
-    theme: {
-      background: "linear-gradient(135deg, #45403c, #171a1a 55%, #292321)",
-      decoration: "letterbox",
-    },
     style: {
       fontFamily: "Playfair Display",
       fontWeight: 700,
@@ -425,10 +367,6 @@ const templates: Template[] = [
     accent: "#f3f3f3",
     description: "Minimal monochrome captions with editorial styling.",
     tags: ["Mono", "Editorial", "Minimal"],
-    theme: {
-      background: "linear-gradient(135deg, #5b5b5b, #292929 55%, #151515)",
-      decoration: "archive",
-    },
     style: {
       fontFamily: "monospace",
       fontWeight: 700,
@@ -459,10 +397,6 @@ const templates: Template[] = [
     accent: "#ffffff",
     description: "Clean, readable captions without visual distractions.",
     tags: ["Clean", "Simple", "Modern"],
-    theme: {
-      background: "linear-gradient(135deg, #283b45, #172127 55%, #0b1116)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -493,10 +427,6 @@ const templates: Template[] = [
     accent: "#22c55e",
     description: "Professional talking-head captions with a bold center word.",
     tags: ["Podcast", "Readable", "Modern"],
-    theme: {
-      background: "radial-gradient(ellipse at 50% 0%, #20492f, #151b19 65%, #0a0c0b)",
-      decoration: "podcast-tag",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -527,11 +457,6 @@ const templates: Template[] = [
     accent: "#ff9f43",
     description: "Alternating word sizes create a dynamic visual rhythm.",
     tags: ["Dynamic", "Layered", "Creator"],
-    theme: {
-      background:
-        "radial-gradient(ellipse at 50% 20%, #663b18, #25201b 60%, #101010)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Montserrat",
       fontWeight: 700,
@@ -566,10 +491,6 @@ const templates: Template[] = [
     accent: "#ffe600",
     description: "Solid marker-style box behind every line for maximum readability.",
     tags: ["Box", "Readable", "Marker"],
-    theme: {
-      background: "linear-gradient(135deg, #3a3f4b, #1d2027 55%, #101216)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -603,11 +524,6 @@ const templates: Template[] = [
     accent: "#ff3b30",
     description: "Thick black outlines and bouncing words, like a comic panel.",
     tags: ["Comic", "Outline", "Loud"],
-    theme: {
-      background:
-        "radial-gradient(ellipse at 50% 50%, #5a1f1b 0%, #24161a 60%, #0e0d12 100%)",
-      decoration: "burst",
-    },
     style: {
       fontFamily: "Anton",
       fontWeight: 400,
@@ -641,10 +557,6 @@ const templates: Template[] = [
     accent: "#2563eb",
     description: "Light paper-card captions with dark text for tutorials and lectures.",
     tags: ["Light", "Tutorial", "Friendly"],
-    theme: {
-      background: "linear-gradient(135deg, #2f3d55, #1b2433 55%, #0f141d)",
-      decoration: "notebook",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -678,10 +590,6 @@ const templates: Template[] = [
     accent: "#ff3d00",
     description: "Aggressive uppercase with a hot orange glow for fitness and sports.",
     tags: ["Energy", "Fitness", "Aggressive"],
-    theme: {
-      background: "linear-gradient(135deg, #3b1a0e, #151212 55%, #0a0a0a)",
-      decoration: "stripes",
-    },
     style: {
       fontFamily: "Montserrat",
       fontWeight: 700,
@@ -715,10 +623,6 @@ const templates: Template[] = [
     accent: "#d4af37",
     description: "Wide-tracked serif in champagne and gold for fashion and premium brands.",
     tags: ["Premium", "Serif", "Fashion"],
-    theme: {
-      background: "linear-gradient(135deg, #2b2418, #121110 55%, #0a0a0a)",
-      decoration: "gold-frame",
-    },
     style: {
       fontFamily: "Playfair Display",
       fontWeight: 400,
@@ -752,10 +656,6 @@ const templates: Template[] = [
     accent: "#dc2626",
     description: "Moody serif with a blood-red glow for mystery and true-crime stories.",
     tags: ["Mystery", "Horror", "Dramatic"],
-    theme: {
-      background: "linear-gradient(135deg, #2a2a2e, #101012 55%, #050506)",
-      decoration: "fog",
-    },
     style: {
       fontFamily: "Playfair Display",
       fontWeight: 700,
@@ -789,10 +689,6 @@ const templates: Template[] = [
     accent: "#4ade80",
     description: "Green monospace on a dark console bar for tech and dev content.",
     tags: ["Dev", "Monospace", "Hacker"],
-    theme: {
-      background: "linear-gradient(135deg, #161b22, #0d1117 55%, #070a0e)",
-      decoration: "terminal",
-    },
     style: {
       fontFamily: "monospace",
       fontWeight: 700,
@@ -826,10 +722,6 @@ const templates: Template[] = [
     accent: "#b91c1c",
     description: "Solid red lower-third bar with left-aligned headline text.",
     tags: ["News", "Bar", "Headline"],
-    theme: {
-      background: "linear-gradient(135deg, #3a3f47, #1a1d22 55%, #0d0f12)",
-      decoration: "live",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -863,11 +755,6 @@ const templates: Template[] = [
     accent: "#fde047",
     description: "Vibrant crimson badge with yellow highlights for promos and events.",
     tags: ["Promo", "Sale", "Celebration"],
-    theme: {
-      background:
-        "radial-gradient(ellipse at 50% 10%, #5b1a3a, #231524 60%, #0f0a14)",
-      decoration: "confetti",
-    },
     style: {
       fontFamily: "Montserrat",
       fontWeight: 700,
@@ -901,10 +788,6 @@ const templates: Template[] = [
     accent: "#ff5e7e",
     description: "Warm peach text with a soft rose glow for vlogs and travel.",
     tags: ["Warm", "Vlog", "Glow"],
-    theme: {
-      background: "linear-gradient(135deg, #7a3b3b, #2e1e2b 55%, #14101c)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Playfair Display",
       fontWeight: 700,
@@ -940,10 +823,6 @@ const templates: Template[] = [
     accent: "#6ee7b7",
     description: "Rounded white pill with dark text and a fresh mint highlight.",
     tags: ["Pill", "Fresh", "Clean"],
-    theme: {
-      background: "linear-gradient(135deg, #2c4a44, #16262a 55%, #0c1317)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -971,10 +850,6 @@ const templates: Template[] = [
     accent: "#ff2d95",
     description: "Heavy outlined Impact letters with a hot magenta punch.",
     tags: ["Urban", "Outline", "Loud"],
-    theme: {
-      background: "linear-gradient(135deg, #3a1530, #170f1e 55%, #0b0a10)",
-      decoration: "stripes",
-    },
     style: {
       fontFamily: "Anton",
       fontWeight: 400,
@@ -1003,10 +878,6 @@ const templates: Template[] = [
     accent: "#f8fafc",
     description: "Sharp black label strip with white text, like a product tag.",
     tags: ["Label", "Sharp", "Business"],
-    theme: {
-      background: "linear-gradient(135deg, #4b5563, #1f2937 55%, #0f141b)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -1035,10 +906,6 @@ const templates: Template[] = [
     accent: "#c4b5fd",
     description: "Dreamy serif in lavender with a gentle violet glow.",
     tags: ["Soft", "Dreamy", "Aesthetic"],
-    theme: {
-      background: "linear-gradient(135deg, #4c3a73, #231c3a 55%, #100d1c)",
-      decoration: "bubbles",
-    },
     style: {
       fontFamily: "Playfair Display",
       fontWeight: 700,
@@ -1069,10 +936,6 @@ const templates: Template[] = [
     accent: "#facc15",
     description: "Yellow monospace on a black bar with a futuristic feel.",
     tags: ["Futuristic", "Mono", "Sharp"],
-    theme: {
-      background: "linear-gradient(135deg, #1f2937, #0b0f14 55%, #050709)",
-      decoration: "neon-corners",
-    },
     style: {
       fontFamily: "monospace",
       fontWeight: 700,
@@ -1101,10 +964,6 @@ const templates: Template[] = [
     accent: "#e7d9b8",
     description: "Cream lowercase serif with letterbox bars, like an old movie.",
     tags: ["Film", "Cream", "Nostalgic"],
-    theme: {
-      background: "linear-gradient(135deg, #5a4b36, #2a241b 55%, #14110d)",
-      decoration: "letterbox",
-    },
     style: {
       fontFamily: "Merriweather",
       fontWeight: 400,
@@ -1133,10 +992,6 @@ const templates: Template[] = [
     accent: "#f472b6",
     description: "Bubblegum pink box with white bold text and a bouncy feel.",
     tags: ["Pink", "Cute", "Playful"],
-    theme: {
-      background: "linear-gradient(135deg, #5b2a52, #271a30 55%, #130e1c)",
-      decoration: "confetti",
-    },
     style: {
       fontFamily: "Montserrat",
       fontWeight: 700,
@@ -1165,10 +1020,6 @@ const templates: Template[] = [
     accent: "#ffffff",
     description: "Light, modern text that slides up softly, built for stories.",
     tags: ["Light", "Smooth", "Story"],
-    theme: {
-      background: "linear-gradient(135deg, #3f5260, #1d2a33 55%, #0e1418)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -1196,10 +1047,6 @@ const templates: Template[] = [
     accent: "#7dd3fc",
     description: "Frosty blue letters with a cool glow and a focus-in effect.",
     tags: ["Frost", "Glow", "Calm"],
-    theme: {
-      background: "linear-gradient(135deg, #1e4a63, #0f2233 55%, #070f18)",
-      decoration: "fog",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 700,
@@ -1229,10 +1076,6 @@ const templates: Template[] = [
     accent: "#fbbf24",
     description: "Black box with gold highlight words for business and motivation.",
     tags: ["Gold", "Motivation", "Bold"],
-    theme: {
-      background: "linear-gradient(135deg, #3a2f14, #17140d 55%, #0a0907)",
-      decoration: "podcast-tag",
-    },
     style: {
       fontFamily: "Montserrat",
       fontWeight: 700,
@@ -1261,10 +1104,6 @@ const templates: Template[] = [
     accent: "#e5e7eb",
     description: "Quiet lowercase captions with a light weight and no decoration.",
     tags: ["Quiet", "Minimal", "Elegant"],
-    theme: {
-      background: "linear-gradient(135deg, #3b4148, #1c2025 55%, #0e1114)",
-      decoration: "none",
-    },
     style: {
       fontFamily: "Arial",
       fontWeight: 400,
@@ -1293,10 +1132,6 @@ const templates: Template[] = [
     accent: "#ef4444",
     description: "Hard white text with a red outline for tense, high-energy clips.",
     tags: ["Intense", "Red", "Action"],
-    theme: {
-      background: "linear-gradient(135deg, #4a1414, #1a0e0e 55%, #0a0606)",
-      decoration: "live",
-    },
     style: {
       fontFamily: "Anton",
       fontWeight: 400,
@@ -1324,6 +1159,49 @@ const categories = [
   "All",
   ...Array.from(new Set(templates.map((template) => template.category))),
 ];
+
+// ───────────────────────── Preview clips ─────────────────────────
+
+/**
+ * Where the preview clips live. Set NEXT_PUBLIC_TEMPLATE_CLIPS_URL to the public
+ * R2 folder URL. Without it, clips load from frontend/public/template-clips.
+ */
+const CLIP_BASE_URL = (
+  process.env.NEXT_PUBLIC_TEMPLATE_CLIPS_URL || "/template-clips"
+).replace(/\/+$/, "");
+
+/**
+ * Each name needs a <name>.mp4 and a <name>.jpg (poster) in the clips folder.
+ * Footage: Intel IoT DevKit sample-videos (CC BY 4.0), cropped, shortened and
+ * colour adjusted. https://github.com/intel-iot-devkit/sample-videos
+ */
+const PREVIEW_CLIPS = [
+  "man",
+  "woman",
+  "drive",
+  "duo",
+  "shop",
+  "woman2",
+  "worker",
+  "man2",
+  "drive2",
+];
+
+const clipByTemplateId = new Map(
+  templates.map((template, index) => [
+    template.id,
+    PREVIEW_CLIPS[index % PREVIEW_CLIPS.length],
+  ]),
+);
+
+const layoutNames: Record<WordLayout, string> = {
+  uniform: "Uniform",
+  "center-pop": "Center pop",
+  "first-pop": "First pop",
+  "last-pop": "Last pop",
+  "alternate-color": "Alternate color",
+  staggered: "Staggered",
+};
 
 // ───────────────────────── Helpers ─────────────────────────
 
@@ -1392,43 +1270,47 @@ function loadPresets(): SavedPreset[] {
   }
 }
 
-/** Approximates how the caption text looks: outline + optional glow. */
-function buildTextShadow(
-  style: Partial<TemplateStyle>,
-  hasBox: boolean,
-): string {
-  const parts: string[] = [];
+/** Card summary line, e.g. "Center pop, 3 words per line, pop". */
+function describeStyle(style: Partial<TemplateStyle>): string {
+  const parts = [
+    layoutNames[style.wordLayout ?? "uniform"],
+    `${style.wordsPerLine ?? 3} words per line`,
+  ];
+  const motion = style.activeTransition ?? "None";
+  if (motion !== "None") parts.push(motion.toLowerCase());
+  return parts.join(", ");
+}
+
+/**
+ * Converts a pixel size designed for a 360px wide card into container units,
+ * so captions keep the same proportions at any panel width.
+ */
+function cq(px: number): string {
+  return `${(px / 3.6).toFixed(3)}cqw`;
+}
+
+/** Caption outline + shadow or glow, scaled for the preview card. */
+function getTextEffects(style: Partial<TemplateStyle>): CSSProperties {
   const outlineWidth = style.outlineWidth ?? 0;
+  const blur = Math.min(style.shadowBlur ?? 0, 20);
+  const shadowColor = style.shadowColor ?? "#000000";
 
-  if (outlineWidth > 0) {
-    const offset = Math.max(1, Math.round(outlineWidth * 0.4 * 10) / 10);
-    const color = style.outlineColor ?? "#000000";
-    const offsets: Array<[number, number]> = [
-      [offset, 0],
-      [-offset, 0],
-      [0, offset],
-      [0, -offset],
-      [offset, offset],
-      [-offset, -offset],
-      [offset, -offset],
-      [-offset, offset],
-    ];
-    for (const [x, y] of offsets) {
-      parts.push(`${x}px ${y}px 0 ${color}`);
-    }
+  let textShadow = "none";
+  if (style.textShadow && blur > 0) {
+    textShadow =
+      shadowColor === "#000000"
+        ? `0 ${cq(2.6)} ${cq(blur * 0.52)} rgba(0, 0, 0, 0.6)`
+        : `0 0 ${cq(blur * 0.78)} ${shadowColor}`;
   }
 
-  if (style.textShadow && (style.shadowBlur ?? 0) > 0) {
-    const blur = Math.min(style.shadowBlur ?? 0, 20);
-    const color = style.shadowColor ?? "#000000";
-    parts.push(`0 0 ${blur}px ${color}`, `0 0 ${Math.round(blur / 2)}px ${color}`);
-  }
-
-  if (parts.length === 0 && !hasBox) {
-    parts.push("0 2px 4px rgba(0, 0, 0, 0.6)");
-  }
-
-  return parts.length > 0 ? parts.join(", ") : "none";
+  return {
+    textShadow,
+    paintOrder: "stroke fill",
+    WebkitTextStroke:
+      outlineWidth > 0
+        ? `${cq(outlineWidth * 0.72)} ${style.outlineColor ?? "#000000"}`
+        : undefined,
+  };
 }
 
 type WordVisual = {
@@ -1506,254 +1388,287 @@ function getWordVisual(
   return visual;
 }
 
-// ───────────────────────── Preview components ─────────────────────────
+// ───────────────────────── Preview motion ─────────────────────────
 
-const CONFETTI: ReadonlyArray<readonly [string, string, string]> = [
-  ["12%", "18%", "#fde047"],
-  ["84%", "14%", "#38bdf8"],
-  ["24%", "78%", "#4ade80"],
-  ["90%", "70%", "#fb7185"],
-  ["50%", "10%", "#f472b6"],
-  ["70%", "86%", "#fde047"],
-];
+const WORD_SECONDS = 0.45;
+const TAIL_SECONDS = 0.7;
+const ENTER_SECONDS = 0.28;
+const FRAME_MS = 40;
 
-function PreviewDecoration({ type }: { type: PreviewDecorationType }) {
-  switch (type) {
-    case "neon-corners":
-      return (
-        <div className="absolute inset-x-4 top-3 flex justify-between pointer-events-none">
-          <span className="h-6 w-6 border-l border-t border-cyan-300/30" />
-          <span className="h-6 w-6 border-r border-t border-fuchsia-400/30" />
-        </div>
-      );
+/** Ease-out with a small overshoot, used by the pop and bounce motions. */
+function easeOutBack(progress: number): number {
+  const p = progress - 1;
+  return 1 + 2.7 * p * p * p + 1.7 * p * p;
+}
 
-    case "pixels":
-      return (
-        <div className="absolute inset-x-0 top-2 flex justify-center gap-1 pointer-events-none">
-          {[0, 1, 2, 3, 4, 5, 6].map((n) => (
-            <span
-              key={n}
-              className="h-1 w-1"
-              style={{ background: n % 2 ? "#55ff70" : "#bd6cff" }}
-            />
-          ))}
-        </div>
-      );
+/** Entrance motion of a caption line, `age` seconds after it appeared. */
+function getLineMotion(transition: string, age: number): CSSProperties {
+  const progress = Math.min(1, Math.max(0, age / ENTER_SECONDS));
+  if (progress >= 1) return {};
 
-    case "bubbles":
-      return (
-        <div className="pointer-events-none">
-          <span className="absolute left-4 top-3 h-4 w-4 rounded-full border-2 border-pink-300/50" />
-          <span className="absolute right-5 top-5 h-2.5 w-2.5 rounded-full bg-yellow-300/50" />
-        </div>
-      );
+  const eased = 1 - (1 - progress) * (1 - progress);
 
-    case "archive":
-      return (
-        <span className="absolute left-2.5 top-2 text-[8px] tracking-[0.2em] text-white/50 pointer-events-none">
-          ARCHIVE / 001
-        </span>
-      );
-
-    case "podcast-tag":
-      return (
-        <span className="absolute left-2.5 top-2 rounded border border-green-400/40 px-1.5 py-0.5 text-[7px] font-bold tracking-widest text-green-300 pointer-events-none">
-          PODCAST
-        </span>
-      );
-
-    case "letterbox":
-      return (
-        <div className="pointer-events-none">
-          <span className="absolute inset-x-0 top-0 h-3 bg-black" />
-          <span className="absolute inset-x-0 bottom-0 h-3 bg-black" />
-        </div>
-      );
-
-    case "live":
-      return (
-        <span className="absolute left-2.5 top-2 flex items-center gap-1 rounded bg-red-600 px-1.5 py-0.5 text-[7px] font-black tracking-widest text-white pointer-events-none">
-          <span className="h-1 w-1 animate-pulse rounded-full bg-white" />
-          LIVE
-        </span>
-      );
-
-    case "terminal":
-      return (
-        <div className="absolute left-2.5 top-2 flex items-center gap-1 pointer-events-none">
-          <span className="h-1.5 w-1.5 rounded-full bg-red-500/80" />
-          <span className="h-1.5 w-1.5 rounded-full bg-yellow-400/80" />
-          <span className="h-1.5 w-1.5 rounded-full bg-green-500/80" />
-          <span className="ml-1 text-[8px] tracking-wider text-white/40">
-            ~/captions
-          </span>
-        </div>
-      );
-
-    case "stripes":
-      return (
-        <span
-          className="pointer-events-none absolute inset-0 opacity-20"
-          style={{
-            backgroundImage:
-              "repeating-linear-gradient(115deg, transparent 0 14px, rgba(255,61,0,0.35) 14px 18px)",
-          }}
-        />
-      );
-
-    case "confetti":
-      return (
-        <div className="pointer-events-none">
-          {CONFETTI.map(([left, top, color], index) => (
-            <span
-              key={index}
-              className="absolute h-1.5 w-1.5 rotate-45 rounded-[2px]"
-              style={{ left, top, background: color }}
-            />
-          ))}
-        </div>
-      );
-
-    case "notebook":
-      return (
-        <span
-          className="pointer-events-none absolute inset-0 opacity-20"
-          style={{
-            backgroundImage:
-              "repeating-linear-gradient(0deg, transparent 0 17px, rgba(147,197,253,0.6) 17px 18px)",
-          }}
-        />
-      );
-
-    case "gold-frame":
-      return (
-        <div className="pointer-events-none">
-          <span className="absolute inset-1.5 border border-[#d4af37]/40" />
-          <span className="absolute inset-2.5 border border-[#d4af37]/15" />
-        </div>
-      );
-
-    case "burst":
-      return (
-        <span
-          className="pointer-events-none absolute inset-0"
-          style={{
-            backgroundImage:
-              "repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.07) 0deg 10deg, transparent 10deg 20deg)",
-          }}
-        />
-      );
-
-    case "fog":
-      return (
-        <span
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse at center, transparent 35%, rgba(0,0,0,0.7) 100%)",
-          }}
-        />
-      );
-
-    case "none":
+  switch (transition) {
+    case "Fade":
+      return { opacity: eased };
+    case "Pop":
+    case "Scale":
+      return {
+        opacity: Math.min(1, progress * 3),
+        transform: `scale(${0.5 + 0.5 * easeOutBack(progress)})`,
+      };
+    case "Bounce":
+      return {
+        transform: `translateY(${cq((1 - easeOutBack(progress)) * 34)})`,
+      };
+    case "Zoom":
+      return { opacity: eased, transform: `scale(${1.7 - 0.7 * eased})` };
+    case "Slide L/R":
+      return { opacity: eased, transform: `translateX(${cq((eased - 1) * 78)})` };
+    case "Slide U/D":
+      return { opacity: eased, transform: `translateY(${cq((1 - eased) * 44)})` };
+    case "Focus":
+      return {
+        opacity: 0.3 + 0.7 * eased,
+        filter: `blur(${(1 - eased) * 7}px)`,
+      };
     default:
-      return null;
+      return {};
   }
 }
 
+/** Seconds since `running` became true. Stays at 0 while stopped. */
+function usePreviewClock(running: boolean): number {
+  const [time, setTime] = useState(0);
+
+  useEffect(() => {
+    if (!running) return;
+
+    const start = performance.now();
+    let last = 0;
+    let frame = 0;
+
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+      if (now - last < FRAME_MS) return;
+      last = now;
+      setTime(Math.max(0, (now - start) / 1000));
+    };
+
+    frame = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      setTime(0);
+    };
+  }, [running]);
+
+  return time;
+}
+
+// ───────────────────────── Preview component ─────────────────────────
+
 function TemplatePreview({ template }: { template: Template }) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const time = usePreviewClock(playing);
+
+  // Play only while the card is on screen, and never with reduced motion on.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let visible = false;
+
+    const update = () => setPlaying(visible && !reducedMotion.matches);
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        visible = entries[entries.length - 1].intersectionRatio >= 0.6;
+        update();
+      },
+      { threshold: [0, 0.6] },
+    );
+
+    observer.observe(frame);
+    reducedMotion.addEventListener("change", update);
+
+    return () => {
+      observer.disconnect();
+      reducedMotion.removeEventListener("change", update);
+    };
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (playing) {
+      video.muted = true;
+      video.play().catch(() => {
+        // Autoplay blocked or clip missing: the poster image stays visible.
+      });
+    } else {
+      video.pause();
+    }
+  }, [playing]);
+
   const style = resolveStyle(template);
+  const layout: WordLayout = style.wordLayout ?? "uniform";
+  const transition = style.activeTransition ?? "None";
+  const clip = clipByTemplateId.get(template.id) ?? PREVIEW_CLIPS[0];
+
+  // Which caption line is showing right now.
   const words = template.preview.split(/\s+/);
   const wordsPerLine = Math.max(1, style.wordsPerLine ?? 3);
-  const rows = chunkWords(words, wordsPerLine);
-  const layout: WordLayout = style.wordLayout ?? "uniform";
+  const lines = chunkWords(words, wordsPerLine);
+  const duration = words.length * WORD_SECONDS + TAIL_SECONDS;
+  const now = time % duration;
+  const spokenIndex = Math.min(
+    words.length - 1,
+    Math.floor(now / WORD_SECONDS),
+  );
+  const lineIndex = Math.floor(spokenIndex / wordsPerLine);
+  const line = lines[lineIndex];
+  const lineAge = now - lineIndex * wordsPerLine * WORD_SECONDS;
 
-  const basePx = Math.min(Math.max((style.textSize ?? 30) * 0.26, 9), 14);
+  const hasKeyword = Boolean(template.previewKeyword);
+  const basePx = hasKeyword
+    ? 27
+    : Math.min(Math.max((style.textSize ?? 60) * 0.325, 18), 28);
+
   const boxOpacity = style.backgroundOpacity ?? 0;
   const hasBox = boxOpacity > 0;
-  const textShadow = buildTextShadow(style, hasBox);
+  const textEffects = getTextEffects(
+    hasKeyword ? { ...style, outlineWidth: 3 } : style,
+  );
+  const isRtl = /[\u0600-\u06FF]/.test(template.preview);
 
   const align = style.textAlign ?? "center";
   const justify =
     align === "left" ? "flex-start" : align === "right" ? "flex-end" : "center";
 
-  const containerStyle: CSSProperties = {
+  const captionStyle: CSSProperties = {
     fontFamily: `${style.fontFamily ?? "Arial"}, sans-serif`,
-    fontWeight: style.fontWeight,
-    lineHeight: style.lineHeight,
+    fontSynthesis: "none",
+    lineHeight: hasKeyword ? 2 : style.lineHeight,
     textTransform: style.textCase ?? "none",
-    letterSpacing: `${(style.letterSpacing ?? 0) * 0.25}px`,
-    alignItems: justify,
+    letterSpacing: cq((style.letterSpacing ?? 0) * 0.4),
+    justifyContent: justify,
+    columnGap: cq(8.5),
     backgroundColor: hasBox
       ? hexToRgba(style.backgroundColor ?? "#000000", boxOpacity)
       : "transparent",
-    padding: hasBox ? "4px 8px" : "1px 3px",
-    borderRadius: `${Math.min(style.borderRadius ?? 4, 14)}px`,
+    padding: hasBox ? `${cq(5)} ${cq(10)}` : 0,
+    borderRadius: cq(Math.min(style.borderRadius ?? 0, 16)),
+    ...(playing ? getLineMotion(transition, lineAge) : {}),
   };
 
   return (
     <div
-      className="relative flex aspect-[2.2/1] items-center justify-center overflow-hidden px-3 py-3"
-      style={{ background: template.theme.background }}
+      ref={frameRef}
+      className="relative aspect-video w-full overflow-hidden bg-[#26262a]"
+      style={{ containerType: "inline-size" }}
     >
-      <div
-        className="pointer-events-none absolute inset-0 opacity-20"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 20% 25%, white 0.7px, transparent 1px), radial-gradient(circle at 75% 65%, white 0.7px, transparent 1px)",
-          backgroundSize: "17px 19px",
-        }}
+      <video
+        ref={videoRef}
+        src={`${CLIP_BASE_URL}/${clip}.mp4`}
+        poster={`${CLIP_BASE_URL}/${clip}.jpg`}
+        muted
+        loop
+        playsInline
+        preload="none"
+        aria-hidden="true"
+        tabIndex={-1}
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
       />
 
-      <PreviewDecoration type={template.theme.decoration} />
-
+      {/* Live caption */}
       <div
-        className="relative z-10 flex max-w-full flex-col gap-0.5 transition-transform duration-200 group-hover:scale-[1.03]"
-        style={containerStyle}
+        className="pointer-events-none absolute inset-x-3 flex -translate-y-1/2"
+        style={{
+          top: `${hasKeyword ? 74 : Math.min(style.positionY ?? 80, 80)}%`,
+          justifyContent: justify,
+        }}
       >
-        {rows.map((row, rowIndex) => (
-          <div
-            key={`${template.id}-row-${rowIndex}`}
-            className="flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5"
-            style={{ justifyContent: justify, minHeight: "1.2em" }}
-          >
-            {row.map((word, wordIndex) => {
-              const absoluteIndex = rowIndex * wordsPerLine + wordIndex;
-              const visual = getWordVisual(
-                layout,
-                absoluteIndex,
-                words.length,
-                style,
-              );
+        <div
+          dir={isRtl ? "rtl" : "ltr"}
+          className="relative flex max-w-full flex-wrap items-center"
+          style={captionStyle}
+        >
+          {template.previewKeyword && (
+            <span
+              className="absolute left-1/2 top-[58%] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap leading-none"
+              style={{
+                fontFamily: "Anton, sans-serif",
+                fontSize: cq(70),
+                color: style.emphasisColor,
+              }}
+            >
+              {template.previewKeyword}
+            </span>
+          )}
 
-              return (
-                <span
-                  key={`${template.id}-${rowIndex}-${wordIndex}`}
-                  style={{
-                    display: "inline-block",
-                    fontSize: `${(basePx * visual.scale).toFixed(1)}px`,
-                    fontWeight: visual.weight,
-                    transform: visual.offsetY
-                      ? `translateY(${visual.offsetY}px)`
-                      : undefined,
-                    ...(style.metallicEffect
-                      ? silverChromeTextStyle()
-                      : { color: visual.color, textShadow }),
-                    maxWidth: "100%",
-                    overflowWrap: "anywhere",
-                  }}
-                >
-                  {word}
-                </span>
-              );
-            })}
-          </div>
-        ))}
+          {line.map((word, wordIndex) => {
+            const visual = getWordVisual(layout, wordIndex, line.length, style);
+            const wordAge =
+              now - (lineIndex * wordsPerLine + wordIndex) * WORD_SECONDS;
+
+            let scale = 1;
+            let opacity = 1;
+            if (playing && transition === "Word Pop") {
+              const progress = Math.min(1, Math.max(0, wordAge / 0.2));
+              scale = 0.6 + 0.4 * easeOutBack(progress);
+              opacity = wordAge < 0 ? 0 : 1;
+            } else if (
+              playing &&
+              !hasKeyword &&
+              lineAge >= ENTER_SECONDS &&
+              wordAge >= 0 &&
+              wordAge < WORD_SECONDS
+            ) {
+              // Small pulse on the word being spoken.
+              scale =
+                1 + 0.07 * Math.sin(Math.min(1, wordAge / 0.3) * Math.PI);
+            }
+
+            return (
+              <span
+                key={`${template.id}-${lineIndex}-${wordIndex}`}
+                style={{
+                  position: "relative",
+                  display: "inline-block",
+                  ...(style.metallicEffect
+                    ? silverChromeTextStyle()
+                    : { color: visual.color, ...textEffects }),
+                  fontSize: cq(basePx * visual.scale),
+                  fontWeight: visual.weight,
+                  opacity,
+                  transform: `translateY(${visual.offsetY}px) scale(${scale})`,
+                }}
+              >
+                {word}
+              </span>
+            );
+          })}
+        </div>
       </div>
 
-      <span className="absolute bottom-1.5 left-2.5 z-10 text-[8px] font-medium tracking-wider text-white/40 pointer-events-none">
-        {template.category.toUpperCase()}
-      </span>
+      {template.label && (
+        <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-white">
+          {template.label === "POPULAR" ? "Popular" : "New"}
+        </span>
+      )}
+
+      {/* Preview progress */}
+      {playing && (
+        <span
+          className="pointer-events-none absolute bottom-0 left-0 h-[3px] bg-green-400"
+          style={{ width: `${(now / duration) * 100}%` }}
+        />
+      )}
     </div>
   );
 }
@@ -1941,10 +1856,9 @@ export default function TemplatesTab({
         </div>
 
         {/* Template cards */}
-        <div className="grid grid-cols-1 gap-2.5">
+        <div className="grid grid-cols-1 gap-3">
           {filteredTemplates.map((template) => {
             const selected = selectedTemplateId === template.id;
-            const resolved = resolveStyle(template);
 
             return (
               <button
@@ -1954,70 +1868,49 @@ export default function TemplatesTab({
                 disabled={templateBusy}
                 aria-pressed={selected}
                 aria-label={`${selected ? "Remove" : "Apply"} ${template.name} template`}
-                className={`group min-w-0 overflow-hidden rounded-xl border text-left transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
+                className={`group min-w-0 overflow-hidden rounded-[14px] bg-[#1c1c1e] text-left transition duration-200 ${
                   selected
-                    ? "border-green-400 ring-1 ring-green-400/40"
-                    : "border-white/[0.09] hover:border-white/25"
+                    ? "shadow-[0_0_0_2px_#22c55e]"
+                    : "shadow-[0_0_0_1px_rgba(255,255,255,0.09)] hover:shadow-[0_0_0_1px_rgba(255,255,255,0.25)]"
                 }`}
               >
-                {/* Card title */}
-                <div className="flex min-h-[40px] items-center justify-between gap-2 bg-[#222224] px-2.5 py-1.5">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-xs font-bold">
+                {/* Video preview with live captions */}
+                <TemplatePreview template={template} />
+
+                {/* Name, style summary and apply state */}
+                <div className="flex items-center justify-between gap-3.5 px-3 pb-3 pt-2.5">
+                  <div className="min-w-0">
+                    <span className="block truncate text-sm font-bold">
                       {template.name}
                     </span>
-
-                    {template.label && (
-                      <span
-                        className={`shrink-0 rounded px-1 py-0.5 text-[8px] font-black ${
-                          template.label === "POPULAR"
-                            ? "bg-white text-black"
-                            : "bg-orange-500 text-black"
-                        }`}
-                      >
-                        {template.label}
-                      </span>
-                    )}
+                    <span className="mt-0.5 block text-xs text-gray-400">
+                      {describeStyle(resolveStyle(template))}
+                    </span>
                   </div>
 
                   <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] transition ${
+                    className={`flex h-8 min-w-[78px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition ${
                       selected
-                        ? "border-green-400 bg-green-500 text-black"
-                        : "border-white/15 text-gray-500 group-hover:border-white/40"
+                        ? "bg-green-500 text-[#06230f]"
+                        : "bg-[#333337] text-white group-hover:bg-[#424247]"
                     }`}
                   >
-                    {selected ? "✓" : "✦"}
-                  </span>
-                </div>
-
-                {/* Word-by-word visual preview */}
-                <TemplatePreview template={template} />
-
-                {/* Template metadata */}
-                <div className="bg-[#1c1c1e] p-2.5">
-                  <p className="mb-1.5 text-[10px] leading-snug text-gray-400">
-                    {template.description}
-                  </p>
-
-                  <div className="flex flex-wrap gap-1">
-                    {template.tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-full border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[9px] text-gray-300"
+                    {selected && (
+                      <svg
+                        viewBox="0 0 12 12"
+                        className="h-3 w-3"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
                       >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-
-                  <p className="mt-2 text-[9px] text-gray-500">
-                    Layout: {resolved.wordLayout ?? "uniform"}
-                    {" · "}
-                    {resolved.wordsPerLine ?? 3} words per line
-                    {" · "}
-                    {resolved.activeTransition ?? "None"}
-                  </p>
+                        <path d="M2 6.5 4.8 9 10 3.2" />
+                      </svg>
+                    )}
+                    {selected ? "Applied" : "Apply"}
+                  </span>
                 </div>
               </button>
             );
