@@ -215,7 +215,7 @@ const templates: Template[] = [
     name: "Noun Pop",
     category: "Social",
     label: "NEW",
-    preview: "کباب پہ پگھل جاتے ہیں",
+    preview: "یہ زبردست ہے",
     accent: "#A81212",
     description: "Nastaliq Urdu over an oversized Roman Urdu noun.",
     tags: ["Urdu", "Nastaliq", "Keyword"],
