@@ -1661,14 +1661,6 @@ function TemplatePreview({ template }: { template: Template }) {
           {template.label === "POPULAR" ? "Popular" : "New"}
         </span>
       )}
-
-      {/* Preview progress */}
-      {playing && (
-        <span
-          className="pointer-events-none absolute bottom-0 left-0 h-[3px] bg-green-400"
-          style={{ width: `${(now / duration) * 100}%` }}
-        />
-      )}
     </div>
   );
 }
