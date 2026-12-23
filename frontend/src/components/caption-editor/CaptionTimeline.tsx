@@ -353,32 +353,34 @@ export default function CaptionTimeline<T extends TimedCaption>({
   // Render
   // -------------------------------------------------------------------------
   return (
-    <div className="h-[200px] bg-[#111] border-t border-[#222] flex flex-col shrink-0">
-      <div className="flex justify-between items-center gap-4 px-4 py-2 border-b border-[#222] bg-[#141415]">
+    <div className="sk-panel h-[148px] flex flex-col gap-1.5 p-2 shrink-0">
+      <div className="flex h-7 shrink-0 justify-between items-center gap-4 px-1">
         <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
             onClick={handleAdd}
-            className="text-xs font-semibold px-3 py-1.5 bg-[#222] hover:bg-[#333] text-green-500 rounded flex items-center gap-1.5 transition shrink-0"
+            className="sk-btn h-7 px-3.5 text-[13px] shrink-0"
           >
-            <span>+</span> Caption
+            <span className="text-green-400">+</span> Caption
           </button>
 
           {selected ? (
-            <div className="flex items-center gap-3 text-[10px] text-gray-400 font-mono bg-[#1a1a1b] px-3 py-1 rounded border border-[#333]">
-              <span className="text-green-500 font-bold uppercase truncate max-w-[80px]">
+            <div className="sk-label flex items-center gap-3 text-[11px]">
+              <span className="text-green-400 font-bold uppercase truncate max-w-[80px]">
                 {selected.id}
               </span>
               <TimeField label="Start" value={selected.start} onCommit={commitStartField} />
               <TimeField label="End" value={selected.end} onCommit={commitEndField} />
-              <span>
-                Dur{" "}
-                <strong className="text-gray-200">{(selected.end - selected.start).toFixed(2)}s</strong>
+              <span className="flex items-center gap-1.5">
+                Dur
+                <span className="sk-lcd px-1.5 py-1.5 text-[10px]">
+                  {(selected.end - selected.start).toFixed(2)}
+                </span>
               </span>
               <button
                 type="button"
                 onClick={() => onDeleteCaption(selected.id)}
-                className="ml-1 text-red-500 hover:text-red-400 font-bold"
+                className="sk-btn sk-btn-danger h-6 w-7"
                 title="Delete Caption"
                 aria-label="Delete caption"
               >
@@ -386,7 +388,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
               </button>
             </div>
           ) : (
-            <span className="text-[10px] text-gray-500 truncate">
+            <span className="sk-label text-[11.5px] truncate">
               Drag a caption to move it · drag its edges to trim · hold Alt to turn snapping off
             </span>
           )}
@@ -409,7 +411,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
             onClick={onResetCaptions}
             disabled={!canReset}
             title="Discard all caption edits and restore the original transcription"
-            className="text-[10px] px-2 py-1 rounded bg-[#222] hover:bg-[#333] text-gray-400 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="sk-btn h-[26px] px-3 text-xs"
           >
             Reset
           </button>
@@ -417,16 +419,16 @@ export default function CaptionTimeline<T extends TimedCaption>({
             <button
               type="button"
               onClick={() => onZoomChange(Math.max(0.5, zoom - 0.2))}
-              className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400"
+              className="sk-btn w-7 h-[26px]"
               aria-label="Zoom out"
             >
               -
             </button>
-            <span className="text-[10px] w-10 text-center text-gray-400">{Math.round(zoom * 100)}%</span>
+            <span className="sk-lcd px-2 py-1.5 text-center text-[10px]">{Math.round(zoom * 100)}%</span>
             <button
               type="button"
               onClick={() => onZoomChange(Math.min(3, zoom + 0.2))}
-              className="w-6 h-6 flex justify-center items-center bg-[#222] rounded hover:bg-[#333] text-gray-400"
+              className="sk-btn w-7 h-[26px]"
               aria-label="Zoom in"
             >
               +
@@ -435,7 +437,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
         </div>
       </div>
 
-      <div className="flex-1 overflow-x-auto overflow-y-hidden relative bg-[#0a0a0a] px-4 pt-2 pb-2 custom-scrollbar">
+      <div className="sk-well sk-scroll flex-1 min-h-0 overflow-x-auto overflow-y-hidden relative px-3 pt-1.5">
         <div ref={trackRef} className="relative" style={{ width: `${trackWidth}px` }}>
           {/* Ruler: click or drag to move the playhead */}
           <div
@@ -446,7 +448,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
             {rulerTicks.map((time) => (
               <span
                 key={time}
-                className="absolute top-0 text-[10px] text-gray-600 font-mono pointer-events-none select-none border-l border-[#2a2a2a] pl-1 h-full"
+                className="absolute top-0 sk-tick text-[10.5px] leading-3 pointer-events-none select-none border-l border-white/20 pl-1 h-full"
                 style={{ left: `${time * pxPerSecond}px` }}
               >
                 {formatRulerLabel(time)}
@@ -456,7 +458,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
 
           {/* Caption track */}
           <div
-            className="relative mt-1 h-14 bg-[#1a1a1a] rounded touch-none"
+            className="sk-lane relative h-[58px] touch-none"
             {...scrubHandlers}
           >
             {displayCaptions.map((caption, index) => {
@@ -477,12 +479,10 @@ export default function CaptionTimeline<T extends TimedCaption>({
                     caption.start
                   )} to ${formatTimecode(caption.end)} seconds. Arrow keys move it.`}
                   title={`${formatTimecode(caption.start)}s → ${formatTimecode(caption.end)}s`}
-                  className={`absolute top-0 h-full border rounded-sm flex items-center overflow-hidden touch-none select-none ${
-                    isBeingDragged ? "cursor-grabbing z-30 shadow-lg shadow-green-500/20" : "cursor-grab"
+                  className={`sk-clip absolute top-[3px] h-[52px] flex items-center overflow-hidden touch-none select-none ${
+                    isBeingDragged ? "cursor-grabbing z-30" : "cursor-grab"
                   } ${
-                    isSelected
-                      ? "bg-green-500/30 border-green-500"
-                      : "bg-[#1b2b1a] border-green-500/40 hover:bg-[#22c55e]/20"
+                    isSelected ? "sk-clip-on" : ""
                   }`}
                   style={{ left: `${left}px`, width: `${width}px` }}
                   {...dragHandlers(caption, "move")}
@@ -495,7 +495,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
                   }}
                 >
                   <span
-                    className="px-3 text-[10px] text-white truncate w-full font-mono pointer-events-none"
+                    className="px-3.5 text-xs leading-loose font-semibold truncate w-full pointer-events-none"
                     dir={direction}
                     style={{ direction }}
                   >
@@ -511,9 +511,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
                     aria-valuemax={caption.end - minDuration}
                     aria-valuenow={caption.start}
                     aria-valuetext={`${formatTimecode(caption.start)} seconds`}
-                    className={`absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize touch-none z-10 border-l-2 hover:bg-green-400/50 ${
-                      isSelected ? "border-green-400 bg-green-400/30" : "border-green-500/60"
-                    }`}
+                    className="sk-grip absolute left-[3px] top-[3px] bottom-[3px] w-[9px] max-w-[40%] cursor-ew-resize touch-none z-10"
                     {...dragHandlers(caption, "resize-start")}
                     onKeyDown={(event) => void handleNudgeKey(event, caption, "resize-start")}
                   />
@@ -527,9 +525,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
                     }
                     aria-valuenow={caption.end}
                     aria-valuetext={`${formatTimecode(caption.end)} seconds`}
-                    className={`absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize touch-none z-10 border-r-2 hover:bg-green-400/50 ${
-                      isSelected ? "border-green-400 bg-green-400/30" : "border-green-500/60"
-                    }`}
+                    className="sk-grip absolute right-[3px] top-[3px] bottom-[3px] w-[9px] max-w-[40%] cursor-ew-resize touch-none z-10"
                     {...dragHandlers(caption, "resize-end")}
                     onKeyDown={(event) => void handleNudgeKey(event, caption, "resize-end")}
                   />
@@ -540,10 +536,10 @@ export default function CaptionTimeline<T extends TimedCaption>({
 
           {/* Playhead */}
           <div
-            className="absolute top-0 bottom-0 w-[2px] bg-green-500 z-40 pointer-events-none shadow-[0_0_10px_#22c55e]"
+            className="sk-needle absolute top-0 bottom-0 z-40 pointer-events-none"
             style={{ left: `${currentTime * pxPerSecond}px` }}
           >
-            <div className="w-3 h-3 bg-green-500 rounded-full absolute -top-0.5 -left-[5px]" />
+            <div className="sk-needle-cap absolute -top-1 -left-[6px]" />
           </div>
         </div>
       </div>
@@ -579,7 +575,7 @@ function TimeField({
   };
 
   return (
-    <label className="flex items-center gap-1">
+    <label className="flex items-center gap-1.5">
       <span>{label}</span>
       <input
         type="text"
@@ -606,9 +602,7 @@ function TimeField({
             onCommit(value + (event.key === "ArrowUp" ? step : -step));
           }
         }}
-        className={`caption-time-input w-16 bg-[#111] border rounded px-1 text-white text-center ${
-          invalid ? "border-red-500" : "border-[#444]"
-        }`}
+        className="caption-time-input sk-lcd w-16 px-1 py-1.5 text-center text-[10px]"
       />
     </label>
   );
@@ -626,9 +620,13 @@ function SaveIndicator({
   onReload: () => void;
 }) {
   if (status === "idle") return null;
-  if (status === "pending") return <span className="text-[10px] text-gray-500">Unsaved changes…</span>;
-  if (status === "saving") return <span className="text-[10px] text-gray-400">Saving…</span>;
-  if (status === "saved") return <span className="text-[10px] text-green-500">Saved</span>;
+  if (status === "pending") return <span className="text-xs text-gray-400">Unsaved changes…</span>;
+  if (status === "saving") return <span className="text-xs text-gray-300">Saving…</span>;
+  if (status === "saved") return (
+      <span className="flex items-center gap-1.5 text-xs font-semibold text-green-300">
+        <span className="sk-led" /> Saved
+      </span>
+    );
 
   const isConflict = status === "conflict";
   return (

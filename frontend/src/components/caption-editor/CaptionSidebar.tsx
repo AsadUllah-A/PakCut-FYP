@@ -137,7 +137,7 @@ const WordToken = memo(function WordToken({
               onCancelEdit();
             }
           }}
-          className="w-24 rounded-md border border-green-500 bg-[#111] px-2 py-1 text-[13px] text-white outline-none"
+          className="sk-field w-24 px-2 py-1 text-[13px]"
         />
         {editError && <span role="alert" className="max-w-40 text-[10px] text-red-400">{editError}</span>}
       </span>
@@ -164,12 +164,8 @@ const WordToken = memo(function WordToken({
         event.stopPropagation();
         onDoubleClick(captionId, word);
       }}
-      className={`max-w-full break-words rounded-md px-2.5 py-1.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-green-400 ${
-        active
-          ? "bg-green-500/20 text-green-400"
-          : selected
-            ? "bg-[#3a3a3e] text-white"
-            : "bg-[#242426] text-gray-100 hover:bg-[#2f2f32]"
+      className={`sk-key max-w-full break-words px-2.5 pt-[3px] pb-[5px] text-[13px] ${
+        active ? "sk-key-on" : selected ? "sk-key-down" : ""
       }`}
       style={{
         unicodeBidi: "isolate",
@@ -356,80 +352,74 @@ export default function CaptionSidebar({
   }, [cancelWordEdit, editingWord, popover]);
 
   return (
-    <div className="relative flex w-full max-w-full shrink-0 flex-col border-r border-[#222] bg-[#141415] md:w-[320px]">
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#222] px-4">
-        <span className="text-xs font-bold tracking-wider text-gray-400">
+    <div className="sk-panel relative flex w-full max-w-full shrink-0 flex-col gap-2 p-2 md:w-[316px]">
+      <div className="flex h-7 shrink-0 items-center justify-between px-1">
+        <span className="sk-label text-[13px] font-bold">
           CAPTIONS ({captions.length})
         </span>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={(event) => {
               event.stopPropagation();
               onToggleTools();
             }}
-            className={`flex items-center gap-1.5 rounded border px-2 py-1 text-xs transition-colors ${
-              showCaptionTools
-                ? "border-green-500/30 bg-green-500/10 text-green-400"
-                : "border-transparent text-gray-400 hover:bg-[#222]"
-            }`}
+            aria-pressed={showCaptionTools}
+            className={`sk-btn h-[27px] px-2.5 text-xs ${showCaptionTools ? "sk-btn-down" : ""}`}
           >
             <span>&lt;/&gt;</span> Tools
           </button>
 
-          <span className="font-mono text-xs text-gray-500">
+          <span className="sk-lcd px-2 py-[7px] text-[11px]">
             {Math.floor(currentTime / 60).toString().padStart(2, "0")}
             :{(currentTime % 60).toFixed(2).padStart(5, "0")}
           </span>
         </div>
       </div>
 
-      <div className="custom-scrollbar relative flex-1 overflow-y-auto pb-10">
+      <div className="sk-well relative min-h-0 flex-1 overflow-hidden">
         {showCaptionTools && (
           <div
-            className="absolute inset-0 z-10 flex flex-col bg-[#141415]"
+            className="sk-scroll absolute inset-0 z-10 flex flex-col overflow-y-auto rounded-[9px] bg-[#18191b]"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex items-start justify-between border-b border-[#222] p-4">
+            <div className="flex items-center justify-between border-b border-white/[0.07] px-3 py-2">
               <h3 className="font-semibold text-white">Caption tools</h3>
               <button
                 type="button"
                 onClick={onCloseTools}
                 aria-label="Close caption tools"
-                className="p-1 text-gray-400 hover:text-white"
+                className="sk-btn h-6 w-7 text-xs"
               >
                 ✕
               </button>
             </div>
 
-            <div className="p-4">
-              <label className="mb-2 block text-xs text-gray-300">
+            <div className="p-3">
+              <label className="sk-label mb-1.5 block text-xs">
                 Words per screen
               </label>
 
-              <div className="flex gap-2">
+              <div className="sk-well flex gap-1 p-1">
                 {[3, 4, 6, 8, 10].map((num) => (
                   <button
                     type="button"
                     key={num}
                     onClick={() => onWordsPerPageChange(num)}
-                    className={`flex-1 rounded border py-1.5 text-xs ${
-                      wordsPerPage === num
-                        ? "border-[#555] bg-[#2a2a2b] text-white"
-                        : "border-[#333] bg-[#1a1a1a] text-gray-400 hover:border-[#444]"
-                    }`}
+                    aria-pressed={wordsPerPage === num}
+                    className={`sk-btn flex-1 py-1 text-xs ${wordsPerPage === num ? "sk-btn-on" : ""}`}
                   >
                     {num}
                   </button>
                 ))}
               </div>
 
-              <label className="mb-2 mt-4 block text-xs text-gray-300">
+              <label className="sk-label mb-1.5 mt-4 block text-xs">
                 Lines per screen
               </label>
 
-              <div className="flex gap-2" role="group" aria-label="Lines per screen">
+              <div className="sk-well flex gap-1 p-1" role="group" aria-label="Lines per screen">
                 {LINES_PER_SCREEN_OPTIONS.map((num) => {
                   const available = canFillLines(wordsPerPage, num);
                   return (
@@ -444,20 +434,14 @@ export default function CaptionSidebar({
                           : `Needs at least ${num} words per screen`
                       }
                       onClick={() => onLinesPerScreenChange(num)}
-                      className={`flex-1 rounded border py-1.5 text-xs ${
-                        linesPerScreen === num
-                          ? "border-[#555] bg-[#2a2a2b] text-white"
-                          : available
-                            ? "border-[#333] bg-[#1a1a1a] text-gray-400 hover:border-[#444]"
-                            : "cursor-not-allowed border-[#272729] bg-[#171718] text-gray-600"
-                      }`}
+                      className={`sk-btn flex-1 py-1 text-xs ${linesPerScreen === num ? "sk-btn-on" : ""}`}
                     >
                       {num}
                     </button>
                   );
                 })}
               </div>
-              <p className="mt-2 text-[10px] leading-relaxed text-gray-500">
+              <p className="mt-2 text-[11px] leading-relaxed text-gray-400">
                 Up to {wordsPerLineForLines(wordsPerPage, linesPerScreen)} words per line. The last
                 screen of a caption can have fewer lines.
               </p>
@@ -471,7 +455,7 @@ export default function CaptionSidebar({
                   <button
                     type="button"
                     onClick={onUseLineLayout}
-                    className="mt-1.5 block w-full rounded border border-amber-400/40 px-2 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/10"
+                    className="sk-btn mt-1.5 w-full px-2 py-1 text-[11px]"
                   >
                     Use Line layout
                   </button>
@@ -481,7 +465,7 @@ export default function CaptionSidebar({
           </div>
         )}
 
-        <div className="flex flex-col">
+        <div className="sk-scroll flex h-full flex-col gap-1 overflow-y-auto p-1">
           {captions.map((cap, index) => {
             const isActive = currentTime >= cap.start && currentTime <= cap.end;
             const isSelected = selectedCaptionId === cap.id;
@@ -493,15 +477,11 @@ export default function CaptionSidebar({
                   onJumpToTime(cap.start);
                   onSelectCaption(cap.id);
                 }}
-                className={`group flex cursor-pointer gap-3 border-b border-[#222] p-4 transition-colors ${
-                  isSelected
-                    ? "border-r-4 border-r-green-500 bg-[#1a1a1b]"
-                    : isActive
-                      ? "border-r-4 border-r-green-500/50 bg-[#141415]"
-                      : "border-r-4 border-r-transparent hover:bg-[#1a1a1b]"
+                className={`sk-row group flex shrink-0 cursor-pointer gap-2 px-2.5 pt-2.5 pb-3 ${
+                  isSelected ? "sk-row-on" : ""
                 }`}
               >
-                <span className="mt-2 w-3 text-right text-[10px] text-gray-500">
+                <span className="mt-1.5 w-4 shrink-0 text-right text-[11px] font-semibold text-gray-500">
                   {index + 1}
                 </span>
 
@@ -516,7 +496,7 @@ export default function CaptionSidebar({
                     {chunkCaptionWordsIntoLines(cap.words, 500, captionDirection).map((line) => (
                       <div
                         key={line[0].id}
-                        className="flex w-full flex-wrap justify-start gap-x-1.5 gap-y-1.5"
+                        className="flex w-full flex-wrap justify-start gap-x-1.5 gap-y-2.5"
                       >
                         {line.map((word) => (
                           <WordToken
@@ -552,6 +532,10 @@ export default function CaptionSidebar({
                     ))}
                   </div>
                 </div>
+                <span
+                  aria-hidden="true"
+                  className={`sk-led mt-2.5 ${isActive ? "" : "sk-led-off"}`}
+                />
               </div>
             );
           })}
@@ -569,7 +553,7 @@ export default function CaptionSidebar({
                 ? "Style"
                 : "Insert words"
           } for ${selectedPopoverWord.text}`}
-          className="fixed z-[100] w-56 rounded-md border border-[#3a3a3d] bg-[#202022] p-2 shadow-2xl"
+          className="sk-panel sk-scroll fixed z-[100] w-56 p-2"
           style={{
             left: popover.x,
             top: popover.y,
@@ -620,7 +604,7 @@ export default function CaptionSidebar({
                       setPopover((current) => current ? { ...current, mode: "style" } : current);
                     }
                   }}
-                  className="rounded px-3 py-2 text-left text-xs capitalize text-gray-200 hover:bg-[#303033] focus:bg-[#303033] focus:outline-none"
+                  className="sk-btn w-full !justify-start px-3 py-[7px] text-left text-xs"
                 >
                   {label}
                 </button>
@@ -635,7 +619,7 @@ export default function CaptionSidebar({
                   type="button"
                   onClick={() => setPopover(null)}
                   aria-label="Close word style"
-                  className="px-1 text-gray-400 hover:text-white"
+                  className="sk-btn h-6 w-7 text-xs"
                 >
                   ✕
                 </button>
@@ -649,7 +633,7 @@ export default function CaptionSidebar({
                   onChange={(event) =>
                     onUpdateWordStyle(popover.captionId, selectedPopoverWord.id, { color: event.target.value })
                   }
-                  className="h-7 w-10 cursor-pointer rounded border border-[#444] bg-transparent"
+                  className="sk-swatch mr-1 h-6 w-9"
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs text-gray-300">
@@ -665,9 +649,16 @@ export default function CaptionSidebar({
                     onChange={(event) =>
                       onUpdateWordStyle(popover.captionId, selectedPopoverWord.id, { textSize: Number(event.target.value) })
                     }
-                    className="min-w-0 flex-1 accent-green-500"
+                    style={
+                      {
+                        "--v": `${
+                          (((selectedPopoverWord.style?.textSize ?? inheritedWordStyle.textSize) - 10) / 290) * 100
+                        }%`,
+                      } as React.CSSProperties
+                    }
+                    className="sk-range flex-1"
                   />
-                  <span className="w-8 text-right">{selectedPopoverWord.style?.textSize ?? inheritedWordStyle.textSize}</span>
+                  <span className="sk-lcd w-[42px] px-1.5 py-1.5 text-right text-[10px]">{selectedPopoverWord.style?.textSize ?? inheritedWordStyle.textSize}</span>
                 </div>
               </label>
               <label className="flex items-center justify-between text-xs text-gray-300">
@@ -678,7 +669,7 @@ export default function CaptionSidebar({
                   onChange={(event) =>
                     onUpdateWordStyle(popover.captionId, selectedPopoverWord.id, { fontWeight: Number(event.target.value) })
                   }
-                  className="rounded border border-[#444] bg-[#161618] px-2 py-1 text-xs text-white"
+                  className="sk-field h-[30px] pl-3 text-xs"
                 >
                   {[400, 600, 700, 900].map((weight) => (
                     <option key={weight} value={weight}>{weight}</option>
@@ -688,7 +679,7 @@ export default function CaptionSidebar({
               <button
                 type="button"
                 onClick={() => onResetWordStyle(popover.captionId, selectedPopoverWord.id)}
-                className="rounded border border-[#3b3b3e] px-2 py-1.5 text-left text-xs text-gray-300 hover:bg-[#303033]"
+                className="sk-btn px-2 py-1.5 text-xs"
               >
                 Reset to inherited style
               </button>
@@ -712,21 +703,21 @@ export default function CaptionSidebar({
                     setDraftInsertText(event.target.value);
                     setActionError(null);
                   }}
-                  className="mt-1 w-full rounded border border-[#444] bg-[#161618] px-2 py-1.5 text-xs text-white outline-none focus:border-green-500"
+                  className="sk-field mt-1 w-full px-2 py-1.5 text-[13px]"
                 />
               </label>
               {actionError && <p role="alert" className="text-[11px] text-red-400">{actionError}</p>}
               <div className="flex gap-2">
                 <button
                   type="submit"
-                  className="flex-1 rounded bg-green-600 px-2 py-1.5 text-xs text-white hover:bg-green-500"
+                  className="sk-btn sk-btn-on flex-1 px-2 py-1.5 text-xs"
                 >
                   Add words
                 </button>
                 <button
                   type="button"
                   onClick={() => setPopover((current) => current ? { ...current, mode: "actions" } : current)}
-                  className="rounded border border-[#444] px-2 py-1.5 text-xs text-gray-300 hover:bg-[#303033]"
+                  className="sk-btn px-2.5 py-1.5 text-xs"
                 >
                   Cancel
                 </button>

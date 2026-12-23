@@ -1,4 +1,5 @@
 "use client";
+import "@/components/caption-editor/caption-editor-skin.css";
 import CaptionSidebar from "@/components/caption-editor/CaptionSidebar";
 import { Suspense, useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -583,6 +584,12 @@ const formatTime = (timeInSeconds: number) => {
   const secs = Math.floor(timeInSeconds % 60);
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 };
+
+/** Filled part of a fader (read by .sk-range in caption-editor-skin.css). */
+const faderFill = (value: number, min: number, max: number) =>
+  ({
+    "--v": `${max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0}%`,
+  }) as React.CSSProperties;
 
 function CaptionEditorContent() {
   const router = useRouter();
@@ -2566,7 +2573,7 @@ function CaptionEditorContent() {
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex flex-col h-screen bg-[#0e0e0f] text-gray-200 font-sans text-sm overflow-hidden select-none"
+      className="fixed inset-0 z-[100] sk-root flex flex-col gap-1.5 p-1.5 h-screen text-sm overflow-hidden select-none"
       onClick={() => {
         setShowMoreMenu(false);
         setShowHelp(false);
@@ -2576,11 +2583,11 @@ function CaptionEditorContent() {
       onMouseLeave={handleDragEnd}
     >
       {/* 1. TOP HEADER */}
-      <header className="h-[44px] border-b border-[#222] bg-[#141415] flex items-center justify-between px-4 shrink-0 z-20">
+      <header className="sk-panel relative h-[44px] flex items-center justify-between px-3 shrink-0 z-20">
         <div className="flex items-center gap-3">
           <button
             onClick={() => router.push("/dashboard")}
-            className="flex items-center gap-2 px-3 py-1.5 bg-[#1f1f20] hover:bg-neutral-900 border border-[#333] hover:border-green-500/50 rounded-md transition-all text-xs font-medium text-gray-300 hover:text-green-500"
+            className="sk-btn h-[30px] px-3.5 text-[13px]"
           >
             <span>&larr;</span> Back
           </button>
@@ -2590,12 +2597,12 @@ function CaptionEditorContent() {
                 e.stopPropagation();
                 setShowHelp(!showHelp);
               }}
-              className="w-7 h-7 flex items-center justify-center bg-[#1f1f20] hover:bg-neutral-900 border border-[#333] hover:border-green-500/50 rounded-full transition-all font-serif italic text-gray-400 hover:text-green-500"
+              className="sk-round w-[26px] h-[26px] font-serif italic font-bold"
             >
               i
             </button>
             {showHelp && (
-              <div className="absolute top-full left-0 mt-2 bg-[#141415] text-gray-300 text-xs p-3 rounded-lg shadow-xl w-64 z-50 border border-green-500/30">
+              <div className="absolute top-full left-0 sk-panel mt-2 text-xs p-3 w-64 z-50">
                 Edit your captions here. Customize their appearance using the right panel, or drag the text directly in the preview to reposition it.
               </div>
             )}
@@ -2603,8 +2610,16 @@ function CaptionEditorContent() {
         </div>
 
         <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-green-500/10 border border-green-500/30 rounded-full text-green-500 text-xs font-medium">
-            <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
+          <div
+            className={`sk-well flex items-center gap-2 h-[30px] px-3.5 text-[13px] font-semibold ${
+              exportState.status === "error" ? "text-red-300" : "text-green-300"
+            }`}
+          >
+            <span
+              className={`sk-led ${exportState.status === "error" ? "sk-led-error" : ""} ${
+                exportState.status === "processing" ? "animate-pulse" : ""
+              }`}
+            />
             {exportState.status === "processing"
               ? `Exporting ${exportState.progress}%`
               : exportState.status === "error"
@@ -2617,7 +2632,7 @@ function CaptionEditorContent() {
               exportState.status === "processing" ||
               (selectedTemplateId === "noun_pop" && !nounPopReady)
             }
-            className="px-4 py-1.5 bg-green-500 hover:bg-green-400 text-black font-semibold text-xs rounded-md transition-colors disabled:opacity-50"
+            className="sk-btn sk-btn-on h-[30px] px-4 text-[13px] font-bold"
           >
             {exportState.status === "done" ? "Download Video" : "Export Video"}
           </button>
@@ -2627,14 +2642,14 @@ function CaptionEditorContent() {
                 e.stopPropagation();
                 setShowMoreMenu(!showMoreMenu);
               }}
-              className="w-8 h-8 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2a2a2b] border border-[#333] rounded-md"
+              className="sk-btn w-9 h-[30px]"
             >
-              <span className="text-gray-400 tracking-widest leading-none mb-1">...</span>
+              <span className="tracking-widest leading-none mb-1">...</span>
             </button>
             {showMoreMenu && (
-              <div className="absolute top-full right-0 mt-2 bg-[#141415] border border-[#333] rounded-md shadow-xl py-1 w-32 z-50 text-xs">
-                <button className="w-full text-left px-4 py-2 hover:bg-[#222] text-gray-300">Settings</button>
-                <button className="w-full text-left px-4 py-2 hover:bg-[#222] text-gray-300">Shortcuts</button>
+              <div className="absolute top-full right-0 sk-panel mt-2 flex flex-col gap-1 p-1.5 w-32 z-50 text-xs">
+                <button className="sk-btn w-full py-1.5">Settings</button>
+                <button className="sk-btn w-full py-1.5">Shortcuts</button>
               </div>
             )}
           </div>
@@ -2642,7 +2657,7 @@ function CaptionEditorContent() {
       </header>
 
       {/* 2. MAIN WORKSPACE */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex gap-1.5">
         {/* --- LEFT SIDEBAR: Captions Panel --- */}
         <CaptionSidebar
           captions={captions}
@@ -2680,13 +2695,15 @@ function CaptionEditorContent() {
           onClick={isFullscreen ? revealFullscreenControls : undefined}
           onKeyDown={isFullscreen ? revealFullscreenControls : undefined}
           className={`flex-1 min-w-0 flex flex-col items-center justify-center relative overflow-hidden ${
-            isFullscreen ? "bg-black p-0" : "bg-[#0a0a0a] p-1"
+            isFullscreen ? "bg-black p-0" : "sk-panel px-2 pt-2 pb-1.5"
           } ${fullscreenControlsHidden ? "cursor-none" : ""}`}
         >
+          {/* Monitor bezel around the preview; plain wrapper in full screen. */}
+          <div className={`flex w-full flex-1 min-h-0 ${isFullscreen ? "" : "sk-monitor"}`}>
           <div
             ref={previewContainerRef}
-            className={`relative w-full flex-1 min-h-0 bg-black overflow-hidden flex items-center justify-center ${
-              isFullscreen ? "" : "rounded-lg border border-[#222] shadow-2xl"
+            className={`relative w-full overflow-hidden flex items-center justify-center ${
+              isFullscreen ? "bg-black" : "sk-screen"
             }`}
           >
             {videoSrc ? (
@@ -2709,32 +2726,28 @@ function CaptionEditorContent() {
 
             {/* Mode Toggle Badge */}
             <div
-              className={`absolute top-4 left-1/2 -translate-x-1/2 bg-black/60 border border-white/10 px-3 py-1 rounded-full text-[10px] text-gray-300 pointer-events-none z-20 ${
+              className={`absolute top-3 left-1/2 -translate-x-1/2 bg-black/60 border border-white/10 px-3 py-1 rounded-full text-[10px] text-gray-300 pointer-events-none z-20 ${
                 isFullscreen ? "hidden" : ""
               }`}
             >
               Drag text to move ({positionMode === "group" ? "Group Mode" : "Word Mode"})
             </div>
             <div
-              className={`absolute top-4 right-4 z-20 rounded-md border border-white/10 bg-black/70 p-1 text-[10px] ${
+              className={`sk-well absolute top-2.5 right-2.5 z-20 gap-1 p-[3px] text-[11px] ${
                 isFullscreen ? "hidden" : "flex"
               }`}
             >
               <button
                 type="button"
                 onClick={() => setPositionMode("group")}
-                className={`rounded px-2 py-1 ${
-                  positionMode === "group" ? "bg-green-500 text-black font-semibold" : "text-gray-300"
-                }`}
+                className={`sk-btn px-2.5 py-1 ${positionMode === "group" ? "sk-btn-on" : ""}`}
               >
                 Group
               </button>
               <button
                 type="button"
                 onClick={() => setPositionMode("word")}
-                className={`rounded px-2 py-1 ${
-                  positionMode === "word" ? "bg-green-500 text-black font-semibold" : "text-gray-300"
-                }`}
+                className={`sk-btn px-2.5 py-1 ${positionMode === "word" ? "sk-btn-on" : ""}`}
               >
                 Word
               </button>
@@ -2928,33 +2941,36 @@ function CaptionEditorContent() {
               </div>
             )}
           </div>
+          </div>
 
           {/* COMPACT & THIN VIDEO CONTROLLER */}
           <div
-            className={`flex items-center gap-2 bg-[#141415]/90 backdrop-blur-sm border border-[#222] px-2.5 py-0.5 rounded-full shadow-md h-7 shrink-0 transition-opacity duration-300 ${
+            className={`flex items-center gap-2.5 shrink-0 transition-opacity duration-300 ${
               isFullscreen
-                ? "absolute bottom-4 left-1/2 z-50 w-[92%] max-w-[1050px] -translate-x-1/2"
-                : "relative z-20 mt-1 w-full"
+                ? "sk-panel absolute bottom-4 left-1/2 z-50 h-11 w-[92%] max-w-[1050px] -translate-x-1/2 px-4"
+                : "relative z-20 mt-1.5 h-[30px] w-full px-1.5"
             } ${fullscreenControlsHidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
           >
             <button
               onClick={togglePlay}
-              className="w-5 h-5 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-white transition-colors shrink-0"
+              className="sk-round w-[25px] h-[25px]"
               title={isPlaying ? "Pause" : "Play"}
             >
               {isPlaying ? (
-                <svg className="w-2 h-2 fill-current" viewBox="0 0 24 24">
+                <svg className="w-3 h-3 fill-current" viewBox="0 0 24 24">
                   <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
                 </svg>
               ) : (
-                <svg className="w-2 h-2 fill-current ml-0.5" viewBox="0 0 24 24">
+                <svg className="w-3 h-3 fill-current ml-0.5" viewBox="0 0 24 24">
                   <path d="M8 5v14l11-7z" />
                 </svg>
               )}
             </button>
 
-            <span className="text-[11px] font-mono text-gray-400 shrink-0 select-none">
-              {formatTime(currentTime)} / {formatTime(duration)}
+            <span className="flex items-center gap-1.5 shrink-0 select-none">
+              <span className="sk-lcd px-2 py-1.5 text-[11px]">{formatTime(currentTime)}</span>
+              <span className="sk-label">/</span>
+              <span className="sk-lcd px-2 py-1.5 text-[11px]">{formatTime(duration)}</span>
             </span>
 
             <input
@@ -2964,20 +2980,22 @@ function CaptionEditorContent() {
               step={0.1}
               value={currentTime}
               onChange={handleSeek}
-              className="flex-1 accent-green-500 h-0.5 bg-[#252527] rounded-lg appearance-none cursor-pointer"
+              aria-label="Seek video"
+              style={faderFill(currentTime, 0, duration || 100)}
+              className="sk-range flex-1"
             />
 
             <button
               onClick={toggleMute}
-              className="w-5 h-5 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-gray-300 hover:text-white transition-colors shrink-0"
+              className="sk-round w-[25px] h-[25px]"
               title={isMuted ? "Unmute" : "Mute"}
             >
               {isMuted ? (
-                <svg className="w-2.5 h-2.5 fill-current text-red-400" viewBox="0 0 24 24">
+                <svg className="w-3 h-3 fill-current text-red-400" viewBox="0 0 24 24">
                   <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
                 </svg>
               ) : (
-                <svg className="w-2.5 h-2.5 fill-current" viewBox="0 0 24 24">
+                <svg className="w-3 h-3 fill-current" viewBox="0 0 24 24">
                   <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
                 </svg>
               )}
@@ -2987,7 +3005,7 @@ function CaptionEditorContent() {
               type="button"
               onClick={toggleFullscreen}
               disabled={!videoSrc}
-              className="w-5 h-5 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-gray-300 hover:text-white transition-colors shrink-0 disabled:opacity-50"
+              className="sk-round w-[25px] h-[25px]"
               title={isFullscreen ? "Exit full screen (Esc)" : "Full screen"}
               aria-label={isFullscreen ? "Exit full screen" : "Full screen"}
             >
@@ -3003,28 +3021,28 @@ function CaptionEditorContent() {
         </div>
 
         {/* --- RIGHT SIDEBAR: Settings --- */}
-        {/* `zoom` enlarges the text and controls of this panel evenly (320px -> 352px). */}
+        {/* `zoom` enlarges the text and controls of this panel evenly (312px -> 343px). */}
         <div
-          className="w-[320px] bg-[#141415] border-l border-[#222] flex flex-col shrink-0"
+          className="sk-panel w-[312px] p-2 gap-2 flex flex-col shrink-0"
           style={{ zoom: 1.1 }}
         >
-          <div className="flex border-b border-[#222] pt-2 px-2 shrink-0">
+          <div className="sk-well flex gap-1 p-1 shrink-0">
             {(["Text", "Templates", "Transitions", "Motion"] as const).map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveRightTab(tab)}
-                className={`flex-1 pb-3 text-xs font-medium text-center border-b-2 transition-colors ${
-                  activeRightTab === tab
-                    ? "border-green-500 text-white"
-                    : "border-transparent text-gray-500 hover:text-gray-300"
+                aria-pressed={activeRightTab === tab}
+                className={`sk-btn h-[29px] flex-auto px-1 text-[11px] ${
+                  activeRightTab === tab ? "sk-btn-down" : ""
                 }`}
               >
+                <span className={`sk-led ${activeRightTab === tab ? "" : "sk-led-off"}`} />
                 {tab}
               </button>
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-6">
+          <div className="sk-scroll flex-1 min-h-0 overflow-y-auto px-1.5 pt-1 pb-3 space-y-3.5">
             <div className={activeRightTab === "Text" ? "contents" : "hidden"}>
               <CustomFontUpload
                 selectedFontId={
@@ -3043,14 +3061,14 @@ function CaptionEditorContent() {
                   <button
                     type="button"
                     onClick={handleResetSelectedWordStyle}
-                    className="w-full rounded border border-[#3b3b3e] px-3 py-2 text-left text-xs text-gray-300 transition-colors hover:bg-[#242426] hover:text-white"
+                    className="sk-btn w-full px-3 py-1.5 text-xs"
                   >
                     Reset selected word style
                   </button>
                 )}
 
                 <div>
-                  <label className="text-xs text-gray-400 block mb-1">Font Family</label>
+                  <label className="sk-label text-xs block mb-1">Font Family</label>
                   <select
                     value={
                       positionMode === "word" && selectedVisibleWord?.style?.fontFamily
@@ -3060,7 +3078,7 @@ function CaptionEditorContent() {
                     onChange={(e) => {
                       handleFontFamilyChange(e.target.value);
                     }}
-                    className="w-full bg-[#1a1a1b] border border-[#333] rounded px-3 py-2 text-xs text-white focus:outline-none"
+                    className="sk-field w-full h-[30px] px-3 text-xs"
                   >
                     <option value="sans-serif">Sans Serif</option>
                     <option value="serif">Serif</option>
@@ -3076,7 +3094,7 @@ function CaptionEditorContent() {
                 </div>
 
                 <div>
-                  <label className="text-xs text-gray-400 block mb-1">Font Weight</label>
+                  <label className="sk-label text-xs block mb-1">Font Weight</label>
                   <select
                     value={
                       positionMode === "word" && selectedVisibleWord?.style?.fontWeight
@@ -3091,7 +3109,7 @@ function CaptionEditorContent() {
                         setFontWeight(val);
                       }
                     }}
-                    className="w-full bg-[#1a1a1b] border border-[#333] rounded px-3 py-2 text-xs text-white focus:outline-none"
+                    className="sk-field w-full h-[30px] px-3 text-xs"
                   >
                     <option value={400}>Normal (400)</option>
                     <option value={600}>Semi-Bold (600)</option>
@@ -3100,9 +3118,9 @@ function CaptionEditorContent() {
                   </select>
                 </div>
 
-                <div className="space-y-4">
-                  <div className="flex items-center gap-4">
-                    <label className="text-xs text-gray-400 w-16">Size</label>
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <label className="sk-label text-xs w-12">Size</label>
                     <input
                       type="range"
                       min={10}
@@ -3121,17 +3139,25 @@ function CaptionEditorContent() {
                           setTextSize(val);
                         }
                       }}
-                      className="flex-1 accent-green-500 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer"
+                      aria-label="Caption size"
+                      style={faderFill(
+                        positionMode === "word" && selectedVisibleWord?.style?.textSize !== undefined
+                          ? selectedVisibleWord.style.textSize
+                          : textSize,
+                        10,
+                        300
+                      )}
+                      className="sk-range flex-1"
                     />
-                    <span className="text-xs text-right w-6 text-gray-300">
+                    <span className="sk-lcd w-[42px] px-1.5 py-1.5 text-right text-[10px]">
                       {positionMode === "word" && selectedVisibleWord?.style?.textSize !== undefined
                         ? selectedVisibleWord.style.textSize
                         : textSize}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-4">
-                    <label className="text-xs text-gray-400 w-16">Spacing</label>
+                  <div className="flex items-center gap-2.5">
+                    <label className="sk-label text-xs w-12">Spacing</label>
                     <input
                       type="range"
                       min={-5}
@@ -3139,13 +3165,15 @@ function CaptionEditorContent() {
                       step={1}
                       value={letterSpacing}
                       onChange={(e) => setLetterSpacing(Number(e.target.value))}
-                      className="flex-1 accent-green-500 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer"
+                      aria-label="Letter spacing"
+                      style={faderFill(letterSpacing, -5, 10)}
+                      className="sk-range flex-1"
                     />
-                    <span className="text-xs text-right w-6 text-gray-300">{letterSpacing}</span>
+                    <span className="sk-lcd w-[42px] px-1.5 py-1.5 text-right text-[10px]">{letterSpacing}</span>
                   </div>
 
-                  <div className="flex items-center gap-4">
-                    <label className="text-xs text-gray-400 w-16">Line H</label>
+                  <div className="flex items-center gap-2.5">
+                    <label className="sk-label text-xs w-12">Line H</label>
                     <input
                       type="range"
                       min={0.5}
@@ -3153,25 +3181,24 @@ function CaptionEditorContent() {
                       step={0.1}
                       value={lineHeight}
                       onChange={(e) => setLineHeight(Number(e.target.value))}
-                      className="flex-1 accent-green-500 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer"
+                      aria-label="Line height"
+                      style={faderFill(lineHeight, 0.5, 2)}
+                      className="sk-range flex-1"
                     />
-                    <span className="text-xs text-right w-6 text-gray-300">{lineHeight}</span>
+                    <span className="sk-lcd w-[42px] px-1.5 py-1.5 text-right text-[10px]">{lineHeight}</span>
                   </div>
                 </div>
 
-                <div className="space-y-3 pt-4 border-t border-[#222]">
+                <div className="space-y-3 pt-3.5 border-t border-white/[0.07]">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs text-gray-400">Alignment</label>
-                    <div className="flex gap-1">
+                    <label className="sk-label text-xs">Alignment</label>
+                    <div className="sk-well flex gap-1 p-[3px]">
                       {(["left", "center", "right"] as const).map((a) => (
                         <button
                           key={a}
                           onClick={() => setTextAlign(a)}
-                          className={`px-2 py-1 rounded text-xs border ${
-                            textAlign === a
-                              ? "bg-green-500 text-black border-green-500"
-                              : "bg-[#1a1a1b] border-[#333] text-gray-400"
-                          }`}
+                          aria-pressed={textAlign === a}
+                          className={`sk-btn min-w-8 px-2 py-1 text-xs ${textAlign === a ? "sk-btn-on" : ""}`}
                         >
                           {a.charAt(0).toUpperCase()}
                         </button>
@@ -3179,8 +3206,8 @@ function CaptionEditorContent() {
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
-                    <label className="text-xs text-gray-400">Case</label>
-                    <div className="flex gap-1">
+                    <label className="sk-label text-xs">Case</label>
+                    <div className="sk-well flex gap-1 p-[3px]">
                       {([
                         { id: "none", l: "Aa" },
                         { id: "uppercase", l: "AA" },
@@ -3189,11 +3216,8 @@ function CaptionEditorContent() {
                         <button
                           key={c.id}
                           onClick={() => setTextCase(c.id)}
-                          className={`px-2 py-1 rounded text-xs border ${
-                            textCase === c.id
-                              ? "bg-green-500 text-black border-green-500"
-                              : "bg-[#1a1a1b] border-[#333] text-gray-400"
-                          }`}
+                          aria-pressed={textCase === c.id}
+                          className={`sk-btn min-w-8 px-2 py-1 text-xs ${textCase === c.id ? "sk-btn-on" : ""}`}
                         >
                           {c.l}
                         </button>
@@ -3202,9 +3226,9 @@ function CaptionEditorContent() {
                   </div>
                 </div>
 
-                <div className="space-y-3 pt-4 border-t border-[#222]">
+                <div className="space-y-3 pt-3.5 border-t border-white/[0.07]">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs text-gray-400">
+                    <label className="sk-label text-xs">
                       {positionMode === "word" && selectedWordId ? "Word Custom Color" : "Primary Color"}
                     </label>
                     <input
@@ -3221,16 +3245,16 @@ function CaptionEditorContent() {
                           setPrimaryColor(e.target.value);
                         }
                       }}
-                      className="w-8 h-8 rounded border-none cursor-pointer bg-transparent"
+                      className="sk-swatch mr-1 w-9 h-6"
                     />
                   </div>
                   <div className="flex items-center justify-between">
-                    <label className="text-xs text-gray-400">Highlight Color</label>
+                    <label className="sk-label text-xs">Highlight Color</label>
                     <input
                       type="color"
                       value={emphasisColor}
                       onChange={(e) => setEmphasisColor(e.target.value)}
-                      className="w-8 h-8 rounded border-none cursor-pointer bg-transparent"
+                      className="sk-swatch mr-1 w-9 h-6"
                     />
                   </div>
                 </div>
@@ -3252,7 +3276,7 @@ function CaptionEditorContent() {
                   </p>
                 )}
                 {selectedTemplateId === "noun_pop" && (
-                  <section className="space-y-3 rounded-lg border border-[#333] bg-[#1a1a1b] p-3">
+                  <section className="sk-card cursor-default space-y-3 p-3">
                     <h3 className="text-xs font-semibold text-white">Noun Pop enrichment</h3>
                     {templateStatus?.status === "queued" || templateStatus?.status === "processing" ? (
                       <p role="status" className="text-xs text-gray-300">
@@ -3266,7 +3290,7 @@ function CaptionEditorContent() {
                           type="button"
                           onClick={handleNounPopRetry}
                           disabled={templateBusy}
-                          className="rounded border border-red-400/40 px-2 py-1 text-red-200 hover:bg-red-400/10 disabled:opacity-50"
+                          className="sk-btn sk-btn-danger px-2.5 py-1"
                         >
                           Retry enrichment
                         </button>
@@ -3280,8 +3304,8 @@ function CaptionEditorContent() {
                         </p>
                       )}
                     {activeCaption && (
-                      <div className="space-y-2 border-t border-[#333] pt-3">
-                        <label className="block text-[11px] text-gray-400">
+                      <div className="space-y-2 border-t border-white/[0.07] pt-3">
+                        <label className="sk-label block text-[11px]">
                           Urdu caption
                           <textarea
                             dir="rtl"
@@ -3289,10 +3313,10 @@ function CaptionEditorContent() {
                             onChange={(event) =>
                               updateActiveNounPopCaption({ urduText: event.target.value })
                             }
-                            className="mt-1 min-h-20 w-full rounded border border-[#444] bg-[#101011] p-2 text-sm text-white"
+                            className="sk-field mt-1 min-h-20 w-full p-2 text-sm"
                           />
                         </label>
-                        <label className="block text-[11px] text-gray-400">
+                        <label className="sk-label block text-[11px]">
                           Emphasis word
                           <input
                             dir="auto"
@@ -3302,14 +3326,14 @@ function CaptionEditorContent() {
                                 emphasis: event.target.value.trim() || null,
                               })
                             }
-                            className="mt-1 w-full rounded border border-[#444] bg-[#101011] px-2 py-1.5 text-sm text-white disabled:opacity-50"
+                            className="sk-field mt-1 w-full px-2 py-1.5 text-sm"
                           />
                         </label>
                         <button
                           type="button"
                           disabled={!activeCaption.emphasis && activeCaption.emphasisRemoved}
                           onClick={() => updateActiveNounPopCaption({ emphasis: null })}
-                          className="rounded border border-[#444] px-2 py-1 text-[11px] text-gray-300 hover:bg-[#29292b] disabled:opacity-50"
+                          className="sk-btn px-2.5 py-1 text-[11px]"
                         >
                           Remove emphasis
                         </button>
@@ -3376,17 +3400,6 @@ function CaptionEditorContent() {
           onReload={() => setRetryRequest((count) => count + 1)}
         />
       </div>
-
-      <style
-        dangerouslySetInnerHTML={{
-          __html: `
-        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: #333; border-radius: 10px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #555; }
-      `,
-        }}
-      />
     </div>
   );
 }

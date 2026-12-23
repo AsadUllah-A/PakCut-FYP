@@ -44,15 +44,16 @@ export default function TransitionsTab({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h4 className="text-[10px] font-bold text-gray-400 tracking-wider uppercase">
+        <h4 className="sk-label text-xs font-bold uppercase">
           Enter Animation
         </h4>
-        <span className="text-[10px] text-green-500 font-mono font-bold bg-green-500/10 px-2 py-0.5 rounded border border-green-500/20">
+        <span className="sk-well flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-green-300">
+          <span className="sk-led" />
           {activeTransition || "None"}
         </span>
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="sk-well grid grid-cols-3 gap-x-2 gap-y-3 p-2.5 pb-4">
         {Object.values(TRANSITION_CONFIGS).map((anim) => {
           const isActive = activeTransition === anim.id;
           return (
@@ -60,22 +61,17 @@ export default function TransitionsTab({
               key={anim.id}
               type="button"
               onClick={() => setActiveTransition(anim.id)}
-              className={`flex flex-col items-center justify-center py-3.5 px-2 rounded-xl border transition-all duration-200 group relative overflow-hidden ${
-                isActive
-                  ? "bg-green-500/10 border-green-500 text-green-400 shadow-[0_0_15px_rgba(34,197,94,0.15)]"
-                  : "bg-[#1a1a1b] border-[#2e2e30] text-gray-400 hover:border-[#444] hover:text-gray-200"
+              aria-pressed={isActive}
+              className={`sk-pad flex h-[66px] flex-col items-center justify-center px-2 ${
+                isActive ? "sk-pad-on" : ""
               }`}
             >
-              <span className="text-base mb-1 transition-transform group-hover:scale-110">
+              <span className="mb-1 text-base leading-none">
                 {anim.icon}
               </span>
-              <span className="text-[10px] font-medium tracking-tight">
+              <span className="text-[11px]">
                 {anim.label}
               </span>
-
-              {isActive && (
-                <span className="absolute bottom-1 w-1 h-1 bg-green-500 rounded-full" />
-              )}
             </button>
           );
         })}

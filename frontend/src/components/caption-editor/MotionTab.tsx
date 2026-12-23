@@ -37,11 +37,11 @@ export default function MotionTab({
       <section aria-labelledby="motion-layout-heading">
         <h4
           id="motion-layout-heading"
-          className="mb-2 text-[10px] font-bold uppercase tracking-wider text-gray-400"
+          className="sk-label mb-2 text-xs font-bold uppercase"
         >
           Layout
         </h4>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="sk-well grid grid-cols-3 gap-x-2 gap-y-2.5 p-2.5 pb-4">
           {MOTION_LAYOUTS.map((layout) => {
             const selected = activeLayout === layout.id;
             const enabled = layout.enabled || layout.id === DEFAULT_MOTION_LAYOUT;
@@ -59,12 +59,8 @@ export default function MotionTab({
                 }
                 aria-pressed={selected}
                 onClick={() => setActiveLayout(layout.id)}
-                className={`relative flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 transition-colors ${
-                  selected
-                    ? "border-amber-300 bg-amber-400 text-black"
-                    : enabled
-                      ? "border-[#2e2e30] bg-[#1a1a1b] text-gray-200 hover:border-[#555]"
-                      : "cursor-not-allowed border-[#272729] bg-[#171718] text-gray-600"
+                className={`sk-pad relative flex min-h-[58px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 ${
+                  selected ? "sk-pad-on" : ""
                 }`}
               >
                 <svg
@@ -81,7 +77,7 @@ export default function MotionTab({
                       width={mark.width * 8}
                       height="4"
                       rx="2"
-                      fill={selected ? "#151515" : enabled ? "#e5e7eb" : "#52525b"}
+                      fill={selected ? "#04220f" : "#e6e8ea"}
                     />
                   ))}
                 </svg>
@@ -123,7 +119,7 @@ export default function MotionTab({
         type="button"
         onClick={onResetPositions}
         disabled={!hasManualPositions}
-        className="w-full rounded-lg border border-[#3b3b3e] px-3 py-2 text-xs font-medium text-gray-200 transition hover:bg-[#242426] disabled:cursor-not-allowed disabled:opacity-40"
+        className="sk-btn w-full px-3 py-2 text-xs"
       >
         Reset positions
       </button>

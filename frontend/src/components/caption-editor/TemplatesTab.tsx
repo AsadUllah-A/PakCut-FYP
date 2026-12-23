@@ -1575,7 +1575,7 @@ function TemplatePreview({ template }: { template: Template }) {
   return (
     <div
       ref={frameRef}
-      className="relative aspect-video w-full overflow-hidden bg-[#26262a]"
+      className="sk-thumb relative aspect-video w-full overflow-hidden bg-[#26262a]"
       style={{ containerType: "inline-size" }}
     >
       <video
@@ -1744,14 +1744,14 @@ export default function TemplatesTab({
   return (
     <div className="space-y-4 text-white">
       {/* Saved presets */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#151516] p-2.5">
+      <section className="sk-card cursor-default p-2.5">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setShowPresets((previous) => !previous)}
             className="flex items-center gap-2 text-left"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-green-500/10 text-green-400">
+            <span className="sk-well flex h-7 w-7 items-center justify-center text-green-400">
               <svg
                 viewBox="0 0 24 24"
                 className="h-3.5 w-3.5"
@@ -1766,7 +1766,7 @@ export default function TemplatesTab({
 
             <span>
               <span className="block text-xs font-bold">My Presets</span>
-              <span className="block text-[10px] text-gray-500">
+              <span className="block text-[11px] text-gray-400">
                 {presets.length} saved styles
               </span>
             </span>
@@ -1775,7 +1775,7 @@ export default function TemplatesTab({
           <button
             type="button"
             onClick={handleSavePreset}
-            className="rounded-lg border border-green-500/30 px-2.5 py-1 text-[11px] font-semibold text-green-400 transition hover:bg-green-500/10"
+            className="sk-btn px-2.5 py-1 text-[11px]"
           >
             + Save current
           </button>
@@ -1784,7 +1784,7 @@ export default function TemplatesTab({
         {showPresets && (
           <div className="mt-2.5">
             {presets.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-white/10 px-3 py-3 text-center text-[11px] text-gray-500">
+              <p className="sk-well px-3 py-3 text-center text-[11px] text-gray-400">
                 Apply a style, then save it here.
               </p>
             ) : (
@@ -1792,7 +1792,7 @@ export default function TemplatesTab({
                 {presets.map((preset, index) => (
                   <div
                     key={`${preset.name}-${index}`}
-                    className="flex min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-[#202021] px-2 py-1.5"
+                    className="sk-well flex min-w-0 items-center gap-2 px-2 py-1.5"
                   >
                     <button
                       type="button"
@@ -1822,31 +1822,31 @@ export default function TemplatesTab({
       <section>
         <div className="mb-2.5 flex items-center justify-between">
           <div>
-            <h3 className="text-xs font-bold tracking-wide">
+            <h3 className="text-[13px] font-bold">
               Caption Templates
             </h3>
-            <p className="mt-0.5 text-[10px] text-gray-500">
+            <p className="mt-0.5 text-[11px] text-gray-400">
               A distinct look, layout and motion for every style.
             </p>
           </div>
 
-          <span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] text-gray-400">
-            {filteredTemplates.length} styles
+          <span
+            className="sk-lcd px-2 py-1.5 text-[10px]"
+            aria-label={`${filteredTemplates.length} styles`}
+          >
+            {filteredTemplates.length}
           </span>
         </div>
 
         {/* Category filters */}
-        <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
+        <div className="mb-2 flex gap-1.5 overflow-x-auto pb-2 scrollbar-hide">
           {categories.map((item) => (
             <button
               type="button"
               key={item}
               onClick={() => setCategory(item)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium transition ${
-                category === item
-                  ? "border-green-400 bg-green-500/15 text-green-300"
-                  : "border-white/10 bg-[#19191a] text-gray-400 hover:border-white/25 hover:text-white"
-              }`}
+              aria-pressed={category === item}
+              className={`sk-btn shrink-0 px-2.5 py-1 text-[11px] ${category === item ? "sk-btn-on" : ""}`}
             >
               {item}
             </button>
@@ -1854,7 +1854,7 @@ export default function TemplatesTab({
         </div>
 
         {/* Template cards */}
-        <div className="grid grid-cols-1 gap-3">
+        <div className="grid grid-cols-1 gap-3 px-0.5">
           {filteredTemplates.map((template) => {
             const selected = selectedTemplateId === template.id;
 
@@ -1866,17 +1866,13 @@ export default function TemplatesTab({
                 disabled={templateBusy}
                 aria-pressed={selected}
                 aria-label={`${selected ? "Remove" : "Apply"} ${template.name} template`}
-                className={`group min-w-0 overflow-hidden rounded-[14px] bg-[#1c1c1e] text-left transition duration-200 ${
-                  selected
-                    ? "shadow-[0_0_0_2px_#22c55e]"
-                    : "shadow-[0_0_0_1px_rgba(255,255,255,0.09)] hover:shadow-[0_0_0_1px_rgba(255,255,255,0.25)]"
-                }`}
+                className={`sk-card group min-w-0 p-1.5 text-left ${selected ? "sk-card-on" : ""}`}
               >
                 {/* Video preview with live captions */}
                 <TemplatePreview template={template} />
 
                 {/* Name, style summary and apply state */}
-                <div className="flex items-center justify-between gap-3.5 px-3 pb-3 pt-2.5">
+                <div className="flex items-center justify-between gap-3.5 px-1.5 pb-1.5 pt-2">
                   <div className="min-w-0">
                     <span className="block truncate text-sm font-bold">
                       {template.name}
@@ -1887,10 +1883,8 @@ export default function TemplatesTab({
                   </div>
 
                   <span
-                    className={`flex h-8 min-w-[78px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition ${
-                      selected
-                        ? "bg-green-500 text-[#06230f]"
-                        : "bg-[#333337] text-white group-hover:bg-[#424247]"
+                    className={`sk-btn h-[29px] min-w-[72px] shrink-0 px-3 text-xs ${
+                      selected ? "sk-btn-on" : ""
                     }`}
                   >
                     {selected && (

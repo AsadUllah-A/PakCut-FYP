@@ -206,14 +206,14 @@ export default function CustomFontUpload({
   const selectedFont = fonts.find((font) => font.id === selectedFontId) ?? null;
 
   return (
-    <section className="space-y-3">
+    <section className="mb-3.5 space-y-3">
       <div>
-        <label className="text-xs text-gray-400 block mb-1">Custom Font</label>
+        <label className="sk-label text-xs block mb-1">Custom Font</label>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={isUploading}
-          className="w-full rounded border border-[#333] bg-[#1a1a1b] px-3 py-2 text-left text-xs text-white transition-colors hover:bg-[#242426] disabled:cursor-wait disabled:opacity-60"
+          className="sk-btn w-full px-3 py-1.5 text-xs"
         >
           {isUploading ? "Uploading..." : "Upload Your Font ↑"}
         </button>
@@ -224,23 +224,23 @@ export default function CustomFontUpload({
           onChange={handleUpload}
           className="hidden"
         />
-        <p className="mt-1 text-[10px] text-gray-500">Supported formats: TTF, OTF · Maximum size: 10 MB</p>
+        <p className="mt-1.5 text-[10px] text-gray-400">Supported formats: TTF, OTF · Maximum size: 10 MB</p>
       </div>
 
       {isLoading ? (
-        <p className="text-xs text-gray-500">Loading your font library...</p>
+        <p className="text-xs text-gray-400">Loading your font library...</p>
       ) : fonts.length === 0 ? (
-        <p className="text-xs text-gray-500">No custom font uploaded.</p>
+        <p className="text-xs text-gray-400">No custom font uploaded.</p>
       ) : (
         <div className="space-y-2">
-          <label className="text-xs text-gray-400 block">Your Fonts</label>
+          <label className="sk-label text-xs block">Your Fonts</label>
           <select
             value={selectedFontId ?? ""}
             onChange={(event) => {
               const next = fonts.find((font) => font.id === event.target.value) ?? null;
               void selectFont(next);
             }}
-            className="w-full rounded border border-[#333] bg-[#1a1a1b] px-3 py-2 text-xs text-white focus:outline-none"
+            className="sk-field w-full h-[30px] px-3 text-xs"
           >
             <option value="">Sans Serif (default)</option>
             {fonts.map((font) => (
@@ -253,7 +253,7 @@ export default function CustomFontUpload({
       )}
 
       {selectedFont && (
-        <div className="space-y-2 rounded border border-[#2c2c2e] bg-[#19191a] p-3">
+        <div className="sk-card cursor-default space-y-2 p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs text-white" title={selectedFont.display_name}>
               {selectedFont.display_name}
@@ -273,7 +273,7 @@ export default function CustomFontUpload({
             <button
               type="button"
               onClick={() => void selectFont(selectedFont)}
-              className="rounded border border-[#333] px-2 py-1 text-[11px] text-gray-300 hover:bg-[#252527]"
+              className="sk-btn px-2.5 py-1 text-[11px]"
             >
               Preview
             </button>
@@ -281,7 +281,7 @@ export default function CustomFontUpload({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              className="rounded border border-[#333] px-2 py-1 text-[11px] text-gray-300 hover:bg-[#252527] disabled:opacity-60"
+              className="sk-btn px-2.5 py-1 text-[11px]"
             >
               Replace
             </button>
@@ -289,7 +289,7 @@ export default function CustomFontUpload({
               type="button"
               onClick={() => void handleRemove()}
               disabled={isRemoving}
-              className="rounded border border-red-900/70 px-2 py-1 text-[11px] text-red-300 hover:bg-red-950/30 disabled:opacity-60"
+              className="sk-btn sk-btn-danger px-2.5 py-1 text-[11px]"
             >
               {isRemoving ? "Removing..." : "Remove"}
             </button>
