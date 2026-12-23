@@ -8,8 +8,11 @@ import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from supabase import Client
+
 from app.core.config import get_settings
 from app.core.caption_options import CaptionLanguage, SpeakingLanguage
+from app.core.media_lock import media_work_lock
 from app.services.caption_repository import CaptionJobRepository
 from app.services.caption_enrichment import (
     CaptionEnrichmentInput,
@@ -27,6 +30,8 @@ from app.services.r2_service import download_object_to_file
 from app.supabase import supabase
 
 logger = logging.getLogger(__name__)
+
+MEDIA_LOCK_HANDOFF_SECONDS = 0.2
 
 
 def _worker_id() -> str:
@@ -342,11 +347,46 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             heartbeat_thread.join(timeout=2)
 
 
-def run_worker(stop_event: threading.Event | None = None) -> None:
+def _run_next_caption_job(
+    repository: CaptionJobRepository,
+    worker_id: str,
+    lease_seconds: int,
+) -> bool:
+    """Claim and process one caption job. Returns False when there was nothing to do.
+
+    The media lock is held from claim to completion. While a video export holds it,
+    no job is claimed, so the job stays queued instead of waiting on a running lease.
+    """
+    if not media_work_lock.acquire(blocking=False):
+        logger.debug("Caption job claim skipped: a video export is running")
+        return False
+    try:
+        job = repository.claim_next(worker_id, lease_seconds)
+        if not job:
+            return False
+        logger.info(
+            "Caption job claim result claimed=true job_id=%s worker_id=%s "
+            "status=%s attempts=%s progress=%s",
+            job.get("id"),
+            worker_id,
+            job.get("status"),
+            job.get("attempts"),
+            job.get("progress"),
+        )
+        process_job(job, repository)
+        return True
+    finally:
+        media_work_lock.release()
+
+
+def run_worker(
+    stop_event: threading.Event | None = None,
+    client: Client | None = None,
+) -> None:
     settings = get_settings()
     stop_event = stop_event or threading.Event()
-    repository = CaptionJobRepository(supabase)
-    enrichment_repository = CaptionEnrichmentRepository(supabase)
+    repository = CaptionJobRepository(client or supabase)
+    enrichment_repository = CaptionEnrichmentRepository(client or supabase)
     worker_id = _worker_id()
     logger.info(
         "Caption worker started worker_id=%s poll_seconds=%s lease_seconds=%s",
@@ -356,30 +396,21 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
     )
     while not stop_event.is_set():
         try:
-            job = repository.claim_next(worker_id, settings.caption_worker_lease_seconds)
+            processed = _run_next_caption_job(
+                repository,
+                worker_id,
+                settings.caption_worker_lease_seconds,
+            )
         except Exception:
-            logger.exception("Caption worker failed to claim a job worker_id=%s", worker_id)
+            logger.exception(
+                "Caption worker failed to claim or run a job worker_id=%s",
+                worker_id,
+            )
             stop_event.wait(settings.caption_worker_poll_seconds)
             continue
-        if job:
-            logger.info(
-                "Caption job claim result claimed=true job_id=%s worker_id=%s "
-                "status=%s attempts=%s progress=%s",
-                job.get("id"),
-                worker_id,
-                job.get("status"),
-                job.get("attempts"),
-                job.get("progress"),
-            )
-            try:
-                process_job(job, repository)
-            except Exception:
-                logger.exception(
-                    "Caption worker job execution failed job_id=%s worker_id=%s",
-                    job["id"],
-                    worker_id,
-                )
-                stop_event.wait(settings.caption_worker_poll_seconds)
+        if processed:
+            # Give a waiting video export the chance to take the media lock.
+            stop_event.wait(MEDIA_LOCK_HANDOFF_SECONDS)
             continue
         try:
             enrichment_job = enrichment_repository.claim_next(
@@ -409,7 +440,7 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
                 )
                 stop_event.wait(settings.caption_worker_poll_seconds)
             continue
-        logger.info(
+        logger.debug(
             "Caption job claim result claimed=false worker_id=%s",
             worker_id,
         )

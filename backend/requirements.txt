@@ -7,10 +7,6 @@ python-dotenv==1.2.4
 PyJWT==2.15.1
 cryptography==50.0.2
 boto3>=1.43.0
-faster-whisper==1.2.1
-# faster-whisper 1.2.1 uses the metadata_errors argument removed in PyAV  13+.
-av>=11,<13
-urdu2roman==0.0.1
 groq>=0.13.0,<1.0.0
 deepgram-sdk>=3.0.0,<8.0.0
 fonttools==4.59.2

@@ -11,6 +11,7 @@ from fastapi.responses import Response
 
 from app.api.dependencies import get_current_user
 from app.core.config import get_settings
+from app.core.media_lock import media_work_lock
 from app.supabase import supabase
 from app.schemas.user import CurrentUser
 from app.schemas.video import (
@@ -602,7 +603,12 @@ async def export_captioned_video(
                 )
                 upload_file_to_r2(output, export_key)
 
-        await asyncio.to_thread(process_export)
+        def process_export_in_turn() -> None:
+            # Waits for a running caption job or another export to finish first.
+            with media_work_lock:
+                process_export()
+
+        await asyncio.to_thread(process_export_in_turn)
         db_response = (
             supabase.table("videos")
             .update({"export_storage_path": export_key})

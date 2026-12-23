@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     caption_worker_poll_seconds: int = 5
     # Keep worker liveness detection bounded; the heartbeat renews this lease.
     caption_worker_lease_seconds: int = 60
+    # Run the caption worker as a background thread of the API process (used on Render).
+    # Keep this false wherever the worker is started as its own process.
+    run_worker_in_api: bool = False
     ffmpeg_binary: str = "ffmpeg"
     ffprobe_binary: str = "ffprobe"
 
