@@ -52,6 +52,9 @@ _load_dotenv()
 MAX_GROQ_WORDS_PER_REQUEST = 80
 MIN_GROQ_SPLIT_WORDS = 20
 GROQ_CONTEXT_WORDS = 12
+# Urdu-script pass: larger batches give more context and far fewer requests.
+URDU_SCRIPT_WORDS_PER_REQUEST = 120
+URDU_SCRIPT_MAX_ATTEMPTS = 3
 GROQ_MAX_COMPLETION_TOKENS = 4096
 GROQ_MAX_ATTEMPTS = 2
 GROQ_MODEL = "openai/gpt-oss-120b"
@@ -179,8 +182,15 @@ RULES:
 - TRANSLITERATE, NEVER TRANSLATE. Keep the English word and write its sound in \
 Urdu script: color -> کلر (not رنگ), phone -> فون, video -> ویڈیو, \
 school -> اسکول, computer -> کمپیوٹر.
-- The ASR may misspell a word ("entery" -> entry -> انٹری, "scoard" -> squad -> \
-اسکواڈ). Use the context to recognise the spoken word, then write that word.
+- The ASR often invents words that do not exist in English, or splits one term \
+into two. NEVER spell out such a wrong word by its letters. First work out the \
+real word: it sounds similar and fits the meaning of the whole context. Then \
+write that real word: "entery" -> entry -> انٹری, "scoard" -> squad -> اسکواڈ, \
+"geam" -> gem -> جیم.
+- Read neighbouring words together. When two of them are one broken term, give each \
+index its own part of the corrected term: "gem" + "strone" -> gemstone -> \
+"جیم" + "اسٹون".
+- Spell the same word the same way everywhere.
 - If a word is really an Urdu word in Latin letters, write its normal Urdu \
 spelling: nahi -> نہیں.
 - Names and brands: the common Pakistani Urdu spelling. iPhone -> آئی فون.
@@ -737,8 +747,8 @@ def _latin_words_to_urdu_script(words: list[str]) -> dict[int, str]:
         return {}
 
     converted: dict[int, str] = {}
-    for start in range(0, len(words), MAX_GROQ_WORDS_PER_REQUEST):
-        end = min(start + MAX_GROQ_WORDS_PER_REQUEST, len(words))
+    for start in range(0, len(words), URDU_SCRIPT_WORDS_PER_REQUEST):
+        end = min(start + URDU_SCRIPT_WORDS_PER_REQUEST, len(words))
         pending = {
             index: _LATIN_CORE.search(words[index]).group(0)
             for index in range(start, end)
@@ -747,41 +757,73 @@ def _latin_words_to_urdu_script(words: list[str]) -> dict[int, str]:
         context = " ".join(
             words[max(0, start - GROQ_CONTEXT_WORDS) : end + GROQ_CONTEXT_WORDS]
         )
-        for attempt in range(1, GROQ_MAX_ATTEMPTS + 1):
+        for attempt in range(1, URDU_SCRIPT_MAX_ATTEMPTS + 1):
             if not pending:
                 break
             try:
                 valid = _request_urdu_script(client, context, pending)
             except Exception as exc:
                 logger.warning(
-                    "Groq Urdu script attempt %d/%d failed: %s",
+                    "Groq Urdu script attempt %d/%d failed: %s: %s",
                     attempt,
-                    GROQ_MAX_ATTEMPTS,
+                    URDU_SCRIPT_MAX_ATTEMPTS,
                     type(exc).__name__,
+                    str(exc)[:300],
                 )
                 valid = {}
             converted.update(valid)
             pending = {
                 index: word for index, word in pending.items() if index not in valid
             }
-            if pending and attempt < GROQ_MAX_ATTEMPTS:
-                time.sleep(0.5)
+            if pending and attempt < URDU_SCRIPT_MAX_ATTEMPTS:
+                time.sleep(2.0 * attempt)
         if pending:
-            logger.error("%d English words were left in Latin script", len(pending))
+            logger.error(
+                "English words were left in Latin script: %s", list(pending.values())
+            )
     return converted
 
 
-def convert_segment_to_urdu_script(segment: RawSegment) -> RawSegment:
-    """Write the English words of an Urdu caption in Urdu script (no translation).
+def convert_segments_to_urdu_script(segments: list[RawSegment]) -> list[RawSegment]:
+    """Write the English words of Urdu captions in Urdu script (no translation).
 
-    One word stays one word, so word timing is untouched and words that are already
-    in Urdu script are never sent for rewriting.
+    The whole transcript is converted together so the model sees full sentences and
+    spells a word the same way everywhere. One word stays one word, so word timing is
+    untouched, and words already in Urdu script are never rewritten.
     """
-    tokens = segment.text.split()
-    source = [word.word for word in segment.words] or tokens
-    converted = _latin_words_to_urdu_script(source)
+    sources = [
+        [word.word for word in segment.words] or segment.text.split()
+        for segment in segments
+    ]
+    all_words = [word for source in sources for word in source]
+    converted = _latin_words_to_urdu_script(all_words)
+    logger.info(
+        "Urdu script pass finished: latin_words=%d converted=%d",
+        sum(_has_latin_letters(word) for word in all_words),
+        len(converted),
+    )
+
+    result: list[RawSegment] = []
+    offset = 0
+    for segment, source in zip(segments, sources):
+        local = {
+            index: converted[offset + index]
+            for index in range(len(source))
+            if offset + index in converted
+        }
+        offset += len(source)
+        result.append(_apply_urdu_script(segment, source, local))
+    return result
+
+
+def _apply_urdu_script(
+    segment: RawSegment,
+    source: list[str],
+    converted: dict[int, str],
+) -> RawSegment:
     if not converted:
         return segment
+    tokens = segment.text.split()
 
     def apply(original: str, index: int) -> str:
         if index not in converted:
@@ -1242,9 +1284,14 @@ def transcribe_video(
             if check_cancelled and check_cancelled():
                 raise CaptionCancelledError("Caption processing cancelled")
 
-            if method == "direct" and caption_language == CaptionLanguage.URDU:
-                segment = convert_segment_to_urdu_script(segment)
-
             collected_segments.append(segment)
+
+        logger.info(
+            "Caption script route: method=%s caption_language=%s",
+            method,
+            caption_language,
+        )
+        if method == "direct" and caption_language == CaptionLanguage.URDU:
+            collected_segments = convert_segments_to_urdu_script(collected_segments)
 
         return validate_segments(collected_segments, duration)
