@@ -1,6 +1,7 @@
 "use client";
 import "@/components/caption-editor/caption-editor-skin.css";
 import CaptionSidebar from "@/components/caption-editor/CaptionSidebar";
+import ExportVideoDialog, { type ExportSettings } from "@/components/ExportVideoDialog";
 import { Suspense, useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
@@ -649,6 +650,7 @@ function CaptionEditorContent() {
     url?: string;
     error?: string;
   }>({ status: "idle", progress: 0 });
+  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [captionPosition, setCaptionPosition] = useState({ x: 50, y: 80 });
   const [isDraggingCaption, setIsDraggingCaption] = useState(false);
@@ -1867,7 +1869,7 @@ function CaptionEditorContent() {
     setFontFamily(value);
   };
 
-  const handleExport = async () => {
+  const handleExport = async (exportSettings: ExportSettings) => {
     if (!videoId || captions.length === 0) {
       setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
       return;
@@ -2094,6 +2096,7 @@ function CaptionEditorContent() {
               motion_safe_inset_ratio: motionLayoutParameters.safeInsetRatio,
               motion_word_gap_em: motionLayoutParameters.wordGapEm,
             },
+            export_settings: exportSettings,
           }),
         }
       );
@@ -2627,14 +2630,14 @@ function CaptionEditorContent() {
               : "Transcription ready"}
           </div>
           <button
-            onClick={handleExport}
+            onClick={() => setIsExportDialogOpen(true)}
             disabled={
               exportState.status === "processing" ||
               (selectedTemplateId === "noun_pop" && !nounPopReady)
             }
             className="sk-btn sk-btn-on h-[30px] px-4 text-[13px] font-bold"
           >
-            {exportState.status === "done" ? "Download Video" : "Export Video"}
+            Export Video
           </button>
           <div className="relative">
             <button
@@ -2654,6 +2657,15 @@ function CaptionEditorContent() {
             )}
           </div>
         </div>
+        {isExportDialogOpen && (
+          <ExportVideoDialog
+            disabled={selectedTemplateId === "noun_pop" && !nounPopReady}
+            status={exportState.status}
+            error={exportState.error}
+            onClose={() => setIsExportDialogOpen(false)}
+            onExport={handleExport}
+          />
+        )}
       </header>
 
       {/* 2. MAIN WORKSPACE */}

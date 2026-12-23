@@ -153,6 +153,13 @@ class CaptionExportStyle(BaseModel):
     motion_safe_inset_ratio: float = Field(0.05, ge=0, le=0.2, allow_inf_nan=False)
     motion_word_gap_em: float = Field(0.2, ge=0, le=2, allow_inf_nan=False)
 
+
+class ExportSettings(BaseModel):
+    quality: Literal["original", "480p", "720p", "1080p"] = "720p"
+    frame_rate: Literal["original", "30", "25", "24"] = "original"
+    file_size: Literal["best_quality", "smaller_file"] = "best_quality"
+
+
 class VideoMeta(BaseModel):
     """Frame size the editor displayed. Diagnostic only: the server re-probes the real file
     and never uses these numbers to place or size captions."""
@@ -165,6 +172,7 @@ class CaptionExportRequest(BaseModel):
     video_meta: VideoMeta | None = None
     captions: list[ExportCaptionSegment]
     style: CaptionExportStyle
+    export_settings: ExportSettings = Field(default_factory=ExportSettings)
 
 
 class CaptionExportResponse(BaseModel):

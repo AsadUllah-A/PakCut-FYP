@@ -12,7 +12,12 @@ import unicodedata
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from app.schemas.video import CaptionExportStyle, ExportCaptionSegment, ExportCaptionWord
+from app.schemas.video import (
+    CaptionExportStyle,
+    ExportCaptionSegment,
+    ExportCaptionWord,
+    ExportSettings,
+)
 from app.services.font_metrics import (
     cell_height_ratio,
     font_face_names,
@@ -1567,18 +1572,28 @@ def probe_video_dimensions(
     return width, height
 
 
-# Exports are capped at 720p: the shorter side becomes at most 720 px, so landscape gives
-# 1280x720 and portrait 720x1280. Smaller videos are not enlarged. Sizes stay even (libx264).
+# The default 720p export retains the existing shorter-side cap. Smaller sources are not
+# enlarged, and output dimensions stay even for libx264.
 EXPORT_MAX_SHORT_SIDE = 720
 # FFmpeg otherwise starts threads for every core of the host machine, even when the container
 # may use only a fraction of one, and each thread buffers frames. On a 512 MB instance that
 # can exhaust the memory, which restarts the server in the middle of the export.
 EXPORT_FFMPEG_THREADS = 1
-_EXPORT_SCALE_FILTER = (
-    "scale="
-    f"w='if(gt(iw,ih),-2,trunc(min({EXPORT_MAX_SHORT_SIDE},iw)/2)*2)':"
-    f"h='if(gt(iw,ih),trunc(min({EXPORT_MAX_SHORT_SIDE},ih)/2)*2,-2)'"
-)
+
+
+def _resolution_filter(quality: str) -> str | None:
+    if quality == "original":
+        return None
+    short_side = {
+        "480p": 480,
+        "720p": EXPORT_MAX_SHORT_SIDE,
+        "1080p": 1080,
+    }[quality]
+    return (
+        "scale="
+        f"w='if(gt(iw,ih),-2,trunc(min({short_side},iw)/2)*2)':"
+        f"h='if(gt(iw,ih),trunc(min({short_side},ih)/2)*2,-2)'"
+    )
 
 
 def render_captioned_video(
@@ -1587,7 +1602,9 @@ def render_captioned_video(
     output_path: Path,
     ffmpeg_binary: str = "ffmpeg",
     fonts_dir: Path | None = None,
+    export_settings: ExportSettings | None = None,
 ) -> None:
+    selected_settings = export_settings or ExportSettings()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg_args = [
         ffmpeg_binary,
@@ -1601,9 +1618,13 @@ def render_captioned_video(
         "-i",
         str(input_path),
     ]
-    # Scale first: libass maps the script's PlayRes to the frame it receives, so captions keep
-    # their relative size and position and are drawn sharply at the export resolution.
-    video_filters = [_EXPORT_SCALE_FILTER]
+    # Scale and frame-rate conversion happen before subtitles so captions use output frames.
+    video_filters = []
+    resolution_filter = _resolution_filter(selected_settings.quality)
+    if resolution_filter:
+        video_filters.append(resolution_filter)
+    if selected_settings.frame_rate != "original":
+        video_filters.append(f"fps={selected_settings.frame_rate}")
     if ass_path is not None:
         resolved_fonts_dir = fonts_dir or ass_path.parent / "fonts"
         if not resolved_fonts_dir.is_dir() and _PACKAGED_FONTS_DIR.is_dir():
@@ -1612,7 +1633,9 @@ def render_captioned_video(
         if resolved_fonts_dir.is_dir():
             subtitle_filter += f":fontsdir='{_filter_path(resolved_fonts_dir)}'"
         video_filters.append(subtitle_filter)
-    ffmpeg_args.extend(["-vf", ",".join(video_filters)])
+    if video_filters:
+        ffmpeg_args.extend(["-vf", ",".join(video_filters)])
+    crf = 18 if selected_settings.file_size == "best_quality" else 26
     ffmpeg_args.extend(
         [
             "-map",
@@ -1624,7 +1647,7 @@ def render_captioned_video(
             "-preset",
             "veryfast",
             "-crf",
-            "18",
+            str(crf),
             "-threads",
             str(EXPORT_FFMPEG_THREADS),
             "-c:a",
