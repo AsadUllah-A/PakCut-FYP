@@ -600,6 +600,7 @@ async def export_captioned_video(
                     output,
                     get_settings().ffmpeg_binary,
                     fonts_dir=merged_fonts_dir or fonts_dir,
+                    export_settings=payload.export_settings,
                 )
                 upload_file_to_r2(output, export_key)
 

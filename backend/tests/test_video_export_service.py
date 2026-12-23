@@ -8,7 +8,13 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from app.schemas.video import CaptionExportStyle, ExportCaptionSegment, ExportCaptionWord
+from app.schemas.video import (
+    CaptionExportStyle,
+    CaptionExportRequest,
+    ExportCaptionSegment,
+    ExportCaptionWord,
+    ExportSettings,
+)
 from app.services.font_metrics import libass_font_size, resolve_font_face
 from app.services.video_export_service import (
     VideoExportError,
@@ -23,6 +29,27 @@ from app.services.video_export_service import (
 
 
 class VideoExportServiceTests(unittest.TestCase):
+    def test_export_settings_accept_only_supported_values(self):
+        self.assertEqual(ExportSettings().quality, "720p")
+        request = CaptionExportRequest(
+            captions=[],
+            style=CaptionExportStyle(),
+            export_settings=ExportSettings(
+                quality="480p",
+                frame_rate="25",
+                file_size="smaller_file",
+            ),
+        )
+        self.assertEqual(request.export_settings.frame_rate, "25")
+        for field, value in (
+            ("quality", "2160p"),
+            ("frame_rate", "60"),
+            ("file_size", "uncompressed"),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaises(ValidationError):
+                    ExportSettings(**{field: value})
+
     def test_export_style_accepts_each_phase_one_motion_layout_only(self):
         layout_ids = (
             "line",
@@ -533,6 +560,58 @@ class VideoExportServiceTests(unittest.TestCase):
             self.assertIn("fontsdir=", command[filter_index])
 
     @patch("app.services.video_export_service.subprocess.run")
+    def test_render_applies_selected_resolution_frame_rate_and_file_size(self, run):
+        with TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "output.mp4"
+            run.side_effect = lambda *args, **kwargs: output_path.write_bytes(b"video")
+
+            for quality, frame_rate, file_size, expected_size in (
+                ("480p", "30", "smaller_file", "480"),
+                ("720p", "25", "best_quality", "720"),
+                ("1080p", "24", "smaller_file", "1080"),
+            ):
+                with self.subTest(quality=quality, frame_rate=frame_rate):
+                    render_captioned_video(
+                        Path("input.mp4"),
+                        None,
+                        output_path,
+                        export_settings=ExportSettings(
+                            quality=quality,
+                            frame_rate=frame_rate,
+                            file_size=file_size,
+                        ),
+                    )
+
+                    command = run.call_args.args[0]
+                    filter_index = command.index("-vf") + 1
+                    self.assertIn(f"min({expected_size}", command[filter_index])
+                    self.assertIn(f"fps={frame_rate}", command[filter_index])
+                    self.assertEqual(
+                        command[command.index("-crf") + 1],
+                        "26" if file_size == "smaller_file" else "18",
+                    )
+
+    @patch("app.services.video_export_service.subprocess.run")
+    def test_render_original_settings_keep_source_resolution_and_frame_rate(self, run):
+        with TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "output.mp4"
+            run.side_effect = lambda *args, **kwargs: output_path.write_bytes(b"video")
+
+            render_captioned_video(
+                Path("input.mp4"),
+                None,
+                output_path,
+                export_settings=ExportSettings(
+                    quality="original",
+                    frame_rate="original",
+                ),
+            )
+
+            command = run.call_args.args[0]
+            self.assertNotIn("-vf", command)
+            self.assertEqual(command[command.index("-crf") + 1], "18")
+
+    @patch("app.services.video_export_service.subprocess.run")
     def test_render_without_captions_omits_subtitle_filter(self, run):
         with TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "output.mp4"
@@ -541,7 +620,12 @@ class VideoExportServiceTests(unittest.TestCase):
                 output_path.write_bytes(b"video")
 
             run.side_effect = create_output
-            render_captioned_video(Path("input.mp4"), None, output_path)
+            render_captioned_video(
+                Path("input.mp4"),
+                None,
+                output_path,
+                export_settings=ExportSettings(quality="original"),
+            )
 
             command = run.call_args.args[0]
             self.assertNotIn("-vf", command)
