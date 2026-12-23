@@ -1567,6 +1567,20 @@ def probe_video_dimensions(
     return width, height
 
 
+# Exports are capped at 720p: the shorter side becomes at most 720 px, so landscape gives
+# 1280x720 and portrait 720x1280. Smaller videos are not enlarged. Sizes stay even (libx264).
+EXPORT_MAX_SHORT_SIDE = 720
+# FFmpeg otherwise starts threads for every core of the host machine, even when the container
+# may use only a fraction of one, and each thread buffers frames. On a 512 MB instance that
+# can exhaust the memory, which restarts the server in the middle of the export.
+EXPORT_FFMPEG_THREADS = 1
+_EXPORT_SCALE_FILTER = (
+    "scale="
+    f"w='if(gt(iw,ih),-2,trunc(min({EXPORT_MAX_SHORT_SIDE},iw)/2)*2)':"
+    f"h='if(gt(iw,ih),trunc(min({EXPORT_MAX_SHORT_SIDE},ih)/2)*2,-2)'"
+)
+
+
 def render_captioned_video(
     input_path: Path,
     ass_path: Path | None,
@@ -1580,9 +1594,16 @@ def render_captioned_video(
         "-hide_banner",
         "-loglevel",
         "error",
+        "-filter_threads",
+        str(EXPORT_FFMPEG_THREADS),
+        "-threads",
+        str(EXPORT_FFMPEG_THREADS),
         "-i",
         str(input_path),
     ]
+    # Scale first: libass maps the script's PlayRes to the frame it receives, so captions keep
+    # their relative size and position and are drawn sharply at the export resolution.
+    video_filters = [_EXPORT_SCALE_FILTER]
     if ass_path is not None:
         resolved_fonts_dir = fonts_dir or ass_path.parent / "fonts"
         if not resolved_fonts_dir.is_dir() and _PACKAGED_FONTS_DIR.is_dir():
@@ -1590,7 +1611,8 @@ def render_captioned_video(
         subtitle_filter = f"ass=filename='{_filter_path(ass_path)}'"
         if resolved_fonts_dir.is_dir():
             subtitle_filter += f":fontsdir='{_filter_path(resolved_fonts_dir)}'"
-        ffmpeg_args.extend(["-vf", subtitle_filter])
+        video_filters.append(subtitle_filter)
+    ffmpeg_args.extend(["-vf", ",".join(video_filters)])
     ffmpeg_args.extend(
         [
             "-map",
@@ -1603,6 +1625,8 @@ def render_captioned_video(
             "veryfast",
             "-crf",
             "18",
+            "-threads",
+            str(EXPORT_FFMPEG_THREADS),
             "-c:a",
             "aac",
             "-b:a",

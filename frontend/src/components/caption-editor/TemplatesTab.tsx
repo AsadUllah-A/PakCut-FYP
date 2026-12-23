@@ -1871,7 +1871,7 @@ export default function TemplatesTab({
                 {/* Video preview with live captions */}
                 <TemplatePreview template={template} />
 
-                {/* Name, style summary and apply state */}
+                {/* Name and style summary */}
                 <div className="flex items-center justify-between gap-3.5 px-1.5 pb-1.5 pt-2">
                   <div className="min-w-0">
                     <span className="block truncate text-sm font-bold">
@@ -1881,28 +1881,6 @@ export default function TemplatesTab({
                       {describeStyle(resolveStyle(template))}
                     </span>
                   </div>
-
-                  <span
-                    className={`sk-btn h-[29px] min-w-[72px] shrink-0 px-3 text-xs ${
-                      selected ? "sk-btn-on" : ""
-                    }`}
-                  >
-                    {selected && (
-                      <svg
-                        viewBox="0 0 12 12"
-                        className="h-3 w-3"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M2 6.5 4.8 9 10 3.2" />
-                      </svg>
-                    )}
-                    {selected ? "Applied" : "Apply"}
-                  </span>
                 </div>
               </button>
             );
