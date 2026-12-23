@@ -1171,6 +1171,12 @@ const CLIP_BASE_URL = (
 ).replace(/\/+$/, "");
 
 /**
+ * Raise this number whenever a clip is replaced under the same file name, so
+ * browsers and Cloudflare fetch the new file instead of their cached copy.
+ */
+const CLIP_VERSION = "2";
+
+/**
  * Each name needs a <name>.mp4 and a <name>.jpg (poster) in the clips folder.
  * Footage: Intel IoT DevKit sample-videos (CC BY 4.0), cropped, shortened and
  * colour adjusted. https://github.com/intel-iot-devkit/sample-videos
@@ -1574,8 +1580,8 @@ function TemplatePreview({ template }: { template: Template }) {
     >
       <video
         ref={videoRef}
-        src={`${CLIP_BASE_URL}/${clip}.mp4`}
-        poster={`${CLIP_BASE_URL}/${clip}.jpg`}
+        src={`${CLIP_BASE_URL}/${clip}.mp4?v=${CLIP_VERSION}`}
+        poster={`${CLIP_BASE_URL}/${clip}.jpg?v=${CLIP_VERSION}`}
         muted
         loop
         playsInline
