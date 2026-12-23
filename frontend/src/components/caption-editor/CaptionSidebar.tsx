@@ -137,7 +137,7 @@ const WordToken = memo(function WordToken({
               onCancelEdit();
             }
           }}
-          className="w-24 rounded border border-green-500 bg-[#111] px-1 py-0.5 text-xs text-white outline-none"
+          className="w-24 rounded-md border border-green-500 bg-[#111] px-2 py-1 text-[13px] text-white outline-none"
         />
         {editError && <span role="alert" className="max-w-40 text-[10px] text-red-400">{editError}</span>}
       </span>
@@ -164,12 +164,12 @@ const WordToken = memo(function WordToken({
         event.stopPropagation();
         onDoubleClick(captionId, word);
       }}
-      className={`max-w-full break-words rounded px-1 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-green-400 ${
+      className={`max-w-full break-words rounded-md px-2.5 py-1.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-green-400 ${
         active
-          ? "bg-green-500/20 text-green-400 font-semibold"
+          ? "bg-green-500/20 text-green-400"
           : selected
-            ? "bg-[#303033] text-white"
-            : "text-gray-300 hover:bg-[#252527]"
+            ? "bg-[#3a3a3e] text-white"
+            : "bg-[#242426] text-gray-100 hover:bg-[#2f2f32]"
       }`}
       style={{
         unicodeBidi: "isolate",
@@ -501,7 +501,7 @@ export default function CaptionSidebar({
                       : "border-r-4 border-r-transparent hover:bg-[#1a1a1b]"
                 }`}
               >
-                <span className="mt-1 w-3 text-right text-[10px] text-gray-500">
+                <span className="mt-2 w-3 text-right text-[10px] text-gray-500">
                   {index + 1}
                 </span>
 
