@@ -593,6 +593,11 @@ function CaptionEditorContent() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  // Fullscreen target: wraps the preview AND the controller, so captions stay visible.
+  const previewAreaRef = useRef<HTMLDivElement>(null);
+  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFullscreenControls, setShowFullscreenControls] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -1185,6 +1190,37 @@ function CaptionEditorContent() {
       setIsMuted(nextMuted);
     }
   };
+
+  /** Show the fullscreen controls, then let them fade out again while the video plays. */
+  const revealFullscreenControls = useCallback(() => {
+    setShowFullscreenControls(true);
+    if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    controlsTimerRef.current = setTimeout(() => setShowFullscreenControls(false), 2500);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void previewAreaRef.current?.requestFullscreen?.().catch(() => {});
+    }
+  };
+
+  // Also covers leaving fullscreen with the Esc key.
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const active =
+        document.fullscreenElement !== null &&
+        document.fullscreenElement === previewAreaRef.current;
+      setIsFullscreen(active);
+      if (active) revealFullscreenControls();
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    };
+  }, [revealFullscreenControls]);
 
   /** Move the playhead without starting playback (timeline scrubbing / after an edit). */
   const seekToTime = (time: number) => {
@@ -2526,6 +2562,8 @@ function CaptionEditorContent() {
     );
   }, []);
 
+  const fullscreenControlsHidden = isFullscreen && isPlaying && !showFullscreenControls;
+
   return (
     <div
       className="fixed inset-0 z-[100] flex flex-col h-screen bg-[#0e0e0f] text-gray-200 font-sans text-sm overflow-hidden select-none"
@@ -2538,7 +2576,7 @@ function CaptionEditorContent() {
       onMouseLeave={handleDragEnd}
     >
       {/* 1. TOP HEADER */}
-      <header className="h-[60px] border-b border-[#222] bg-[#141415] flex items-center justify-between px-4 shrink-0 z-20">
+      <header className="h-[44px] border-b border-[#222] bg-[#141415] flex items-center justify-between px-4 shrink-0 z-20">
         <div className="flex items-center gap-3">
           <button
             onClick={() => router.push("/dashboard")}
@@ -2604,7 +2642,7 @@ function CaptionEditorContent() {
       </header>
 
       {/* 2. MAIN WORKSPACE */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* --- LEFT SIDEBAR: Captions Panel --- */}
         <CaptionSidebar
           captions={captions}
@@ -2636,10 +2674,20 @@ function CaptionEditorContent() {
           onResetWordStyle={handleResetWordStyle}
         />
         {/* --- CENTER AREA: Video Preview & Video Controls --- */}
-        <div className="flex-1 bg-[#0a0a0a] flex flex-col items-center justify-center p-2 relative overflow-hidden">
+        <div
+          ref={previewAreaRef}
+          onMouseMove={isFullscreen ? revealFullscreenControls : undefined}
+          onClick={isFullscreen ? revealFullscreenControls : undefined}
+          onKeyDown={isFullscreen ? revealFullscreenControls : undefined}
+          className={`flex-1 min-w-0 flex flex-col items-center justify-center relative overflow-hidden ${
+            isFullscreen ? "bg-black p-0" : "bg-[#0a0a0a] p-1"
+          } ${fullscreenControlsHidden ? "cursor-none" : ""}`}
+        >
           <div
             ref={previewContainerRef}
-            className="relative w-full max-w-[1050px] flex-1 min-h-0 max-h-[74vh] bg-black rounded-lg overflow-hidden border border-[#222] shadow-2xl flex items-center justify-center"
+            className={`relative w-full flex-1 min-h-0 bg-black overflow-hidden flex items-center justify-center ${
+              isFullscreen ? "" : "rounded-lg border border-[#222] shadow-2xl"
+            }`}
           >
             {videoSrc ? (
               <video
@@ -2660,10 +2708,18 @@ function CaptionEditorContent() {
             )}
 
             {/* Mode Toggle Badge */}
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-black/60 border border-white/10 px-3 py-1 rounded-full text-[10px] text-gray-300 pointer-events-none z-20">
+            <div
+              className={`absolute top-4 left-1/2 -translate-x-1/2 bg-black/60 border border-white/10 px-3 py-1 rounded-full text-[10px] text-gray-300 pointer-events-none z-20 ${
+                isFullscreen ? "hidden" : ""
+              }`}
+            >
               Drag text to move ({positionMode === "group" ? "Group Mode" : "Word Mode"})
             </div>
-            <div className="absolute top-4 right-4 z-20 flex rounded-md border border-white/10 bg-black/70 p-1 text-[10px]">
+            <div
+              className={`absolute top-4 right-4 z-20 rounded-md border border-white/10 bg-black/70 p-1 text-[10px] ${
+                isFullscreen ? "hidden" : "flex"
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => setPositionMode("group")}
@@ -2874,7 +2930,13 @@ function CaptionEditorContent() {
           </div>
 
           {/* COMPACT & THIN VIDEO CONTROLLER */}
-          <div className="mt-1 flex items-center gap-2 bg-[#141415]/90 backdrop-blur-sm border border-[#222] px-2.5 py-0.5 rounded-full z-20 shadow-md max-w-[1050px] w-full h-7">
+          <div
+            className={`flex items-center gap-2 bg-[#141415]/90 backdrop-blur-sm border border-[#222] px-2.5 py-0.5 rounded-full shadow-md h-7 shrink-0 transition-opacity duration-300 ${
+              isFullscreen
+                ? "absolute bottom-4 left-1/2 z-50 w-[92%] max-w-[1050px] -translate-x-1/2"
+                : "relative z-20 mt-1 w-full"
+            } ${fullscreenControlsHidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
+          >
             <button
               onClick={togglePlay}
               className="w-5 h-5 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-white transition-colors shrink-0"
@@ -2891,7 +2953,7 @@ function CaptionEditorContent() {
               )}
             </button>
 
-            <span className="text-[9px] font-mono text-gray-400 shrink-0 select-none">
+            <span className="text-[11px] font-mono text-gray-400 shrink-0 select-none">
               {formatTime(currentTime)} / {formatTime(duration)}
             </span>
 
@@ -2920,11 +2982,32 @@ function CaptionEditorContent() {
                 </svg>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              disabled={!videoSrc}
+              className="w-5 h-5 flex items-center justify-center bg-[#1f1f20] hover:bg-[#2c2c2e] border border-[#333] rounded-full text-gray-300 hover:text-white transition-colors shrink-0 disabled:opacity-50"
+              title={isFullscreen ? "Exit full screen (Esc)" : "Full screen"}
+              aria-label={isFullscreen ? "Exit full screen" : "Full screen"}
+            >
+              <svg className="w-3 h-3 fill-current" viewBox="0 0 24 24">
+                {isFullscreen ? (
+                  <path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z" />
+                ) : (
+                  <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" />
+                )}
+              </svg>
+            </button>
           </div>
         </div>
 
         {/* --- RIGHT SIDEBAR: Settings --- */}
-        <div className="w-[320px] bg-[#141415] border-l border-[#222] flex flex-col shrink-0">
+        {/* `zoom` enlarges the text and controls of this panel evenly (320px -> 352px). */}
+        <div
+          className="w-[320px] bg-[#141415] border-l border-[#222] flex flex-col shrink-0"
+          style={{ zoom: 1.1 }}
+        >
           <div className="flex border-b border-[#222] pt-2 px-2 shrink-0">
             {(["Text", "Templates", "Transitions", "Motion"] as const).map((tab) => (
               <button
@@ -3264,33 +3347,35 @@ function CaptionEditorContent() {
       </div>
 
       {/* 3. BOTTOM TIMELINE */}
-      <CaptionTimeline
-        captions={captions}
-        duration={duration}
-        currentTime={currentTime}
-        zoom={timelineZoom}
-        onZoomChange={setTimelineZoom}
-        selectedCaptionId={selectedCaptionId}
-        onSelectCaption={setSelectedCaptionId}
-        onJumpToCaption={(id) => {
-          const target = captions.find((caption) => caption.id === id);
-          setSelectedCaptionId(id);
-          if (target) jumpToTime(target.start);
-        }}
-        onSeek={seekToTime}
-        onTimingChange={handleTimingChange}
-        onAddCaption={handleAddCaption}
-        onDeleteCaption={handleDeleteCaption}
-        onResetCaptions={() => void handleResetCaptions()}
-        canReset={
-          segmentsSyncEnabled && segmentSaveStatus !== "saving" && segmentSaveStatus !== "pending"
-        }
-        direction={captionDirection}
-        saveStatus={segmentSaveStatus}
-        saveError={segmentSaveError}
-        onRetrySave={retrySegmentSave}
-        onReload={() => setRetryRequest((count) => count + 1)}
-      />
+      <div className="w-full shrink-0">
+        <CaptionTimeline
+          captions={captions}
+          duration={duration}
+          currentTime={currentTime}
+          zoom={timelineZoom}
+          onZoomChange={setTimelineZoom}
+          selectedCaptionId={selectedCaptionId}
+          onSelectCaption={setSelectedCaptionId}
+          onJumpToCaption={(id) => {
+            const target = captions.find((caption) => caption.id === id);
+            setSelectedCaptionId(id);
+            if (target) jumpToTime(target.start);
+          }}
+          onSeek={seekToTime}
+          onTimingChange={handleTimingChange}
+          onAddCaption={handleAddCaption}
+          onDeleteCaption={handleDeleteCaption}
+          onResetCaptions={() => void handleResetCaptions()}
+          canReset={
+            segmentsSyncEnabled && segmentSaveStatus !== "saving" && segmentSaveStatus !== "pending"
+          }
+          direction={captionDirection}
+          saveStatus={segmentSaveStatus}
+          saveError={segmentSaveError}
+          onRetrySave={retrySegmentSave}
+          onReload={() => setRetryRequest((count) => count + 1)}
+        />
+      </div>
 
       <style
         dangerouslySetInnerHTML={{
