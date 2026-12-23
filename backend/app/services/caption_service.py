@@ -4,11 +4,13 @@ import json
 import logging
 import math
 import os
+import re
 import subprocess
 import tempfile
 import time
+import unicodedata
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 
@@ -160,6 +162,34 @@ Groups: I'll[0-0] call[1-1] you[2-2] kal[3-3]
 Input: 0 he | 1 is | 2 ill | 3 since | 4 monday
 Groups: he[0-0] is[1-1] ill[2-2] since[3-3] monday[4-4]
 """
+
+URDU_SCRIPT_SYSTEM_PROMPT = """\
+You finish Pakistani Urdu captions. The speaker mixes Urdu with English, and the \
+ASR left some words in Latin letters. Write those words in Urdu script, exactly \
+as a Pakistani reader would expect to see the spoken word.
+
+INPUT: a JSON object with
+- "context": the surrounding transcript, only to understand the words
+- "words": the Latin-script words to rewrite, each as {"index": n, "word": "..."}
+
+OUTPUT: "items", one {"index": n, "text": "..."} for every input word, with the \
+same index.
+
+RULES:
+- TRANSLITERATE, NEVER TRANSLATE. Keep the English word and write its sound in \
+Urdu script: color -> کلر (not رنگ), phone -> فون, video -> ویڈیو, \
+school -> اسکول, computer -> کمپیوٹر.
+- The ASR may misspell a word ("entery" -> entry -> انٹری, "scoard" -> squad -> \
+اسکواڈ). Use the context to recognise the spoken word, then write that word.
+- If a word is really an Urdu word in Latin letters, write its normal Urdu \
+spelling: nahi -> نہیں.
+- Names and brands: the common Pakistani Urdu spelling. iPhone -> آئی فون.
+- Acronyms: write the letter names. GPA -> جی پی اے, AI -> اے آئی.
+- Rewrite only the given word. Do not add, merge or drop words, and do not repeat \
+neighbouring words from the context.
+- Every "text" must contain Urdu script and no Latin letters. Digits may stay.
+"""
+
 
 class CaptionProcessingError(RuntimeError):
     """A safe, client-facing caption processing failure."""
@@ -606,6 +636,173 @@ class DeepgramConfiguration:
     code_switching_supported: bool
 
 
+_LATIN_LETTER = re.compile(r"[A-Za-z\u00C0-\u024F]")
+# From the first to the last Latin letter/digit, so surrounding punctuation survives.
+_LATIN_CORE = re.compile(
+    r"[A-Za-z0-9\u00C0-\u024F](?:.*[A-Za-z0-9\u00C0-\u024F])?", re.DOTALL
+)
+
+
+def _has_latin_letters(value: str) -> bool:
+    return bool(_LATIN_LETTER.search(value))
+
+
+def _is_urdu_script(value: str) -> bool:
+    letters = [character for character in value if character.isalpha()]
+    return bool(letters) and all(
+        unicodedata.name(character, "").startswith("ARABIC") for character in letters
+    )
+
+
+def _request_urdu_script(
+    client: Any,
+    context: str,
+    pending: dict[int, str],
+) -> dict[int, str]:
+    """Ask Groq once and return only the items that are valid Urdu script."""
+    response = client.chat.completions.create(
+        model=GROQ_MODEL,
+        temperature=GROQ_TEMPERATURE,
+        max_completion_tokens=GROQ_MAX_COMPLETION_TOKENS,
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "urdu_script_words",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "properties": {
+                                    "index": {"type": "integer"},
+                                    "text": {"type": "string"},
+                                },
+                                "required": ["index", "text"],
+                            },
+                        }
+                    },
+                    "required": ["items"],
+                },
+            },
+        },
+        messages=[
+            {"role": "system", "content": URDU_SCRIPT_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "context": context,
+                        "words": [
+                            {"index": index, "word": word}
+                            for index, word in pending.items()
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+        ],
+        **(
+            {"reasoning_effort": GROQ_REASONING_EFFORT}
+            if GROQ_REASONING_EFFORT
+            else {}
+        ),
+    )
+    payload = json.loads(response.choices[0].message.content)
+    valid: dict[int, str] = {}
+    for item in payload["items"]:
+        index, text = item["index"], " ".join(item["text"].split())
+        if index in pending and _is_urdu_script(text):
+            valid[index] = text
+    return valid
+
+
+def _latin_words_to_urdu_script(words: list[str]) -> dict[int, str]:
+    """Map the index of each Latin-script word to its Urdu-script spelling.
+
+    Words that could not be converted are left out, so a Groq outage never costs
+    the user the whole transcript: those words simply stay as Deepgram wrote them.
+    """
+    if not any(_has_latin_letters(word) for word in words):
+        return {}
+
+    try:
+        client = _get_groq_client()
+    except CaptionProcessingError as exc:
+        logger.error("English words were left in Latin script: %s", exc)
+        return {}
+
+    converted: dict[int, str] = {}
+    for start in range(0, len(words), MAX_GROQ_WORDS_PER_REQUEST):
+        end = min(start + MAX_GROQ_WORDS_PER_REQUEST, len(words))
+        pending = {
+            index: _LATIN_CORE.search(words[index]).group(0)
+            for index in range(start, end)
+            if _has_latin_letters(words[index])
+        }
+        context = " ".join(
+            words[max(0, start - GROQ_CONTEXT_WORDS) : end + GROQ_CONTEXT_WORDS]
+        )
+        for attempt in range(1, GROQ_MAX_ATTEMPTS + 1):
+            if not pending:
+                break
+            try:
+                valid = _request_urdu_script(client, context, pending)
+            except Exception as exc:
+                logger.warning(
+                    "Groq Urdu script attempt %d/%d failed: %s",
+                    attempt,
+                    GROQ_MAX_ATTEMPTS,
+                    type(exc).__name__,
+                )
+                valid = {}
+            converted.update(valid)
+            pending = {
+                index: word for index, word in pending.items() if index not in valid
+            }
+            if pending and attempt < GROQ_MAX_ATTEMPTS:
+                time.sleep(0.5)
+        if pending:
+            logger.error("%d English words were left in Latin script", len(pending))
+    return converted
+
+
+def convert_segment_to_urdu_script(segment: RawSegment) -> RawSegment:
+    """Write the English words of an Urdu caption in Urdu script (no translation).
+
+    One word stays one word, so word timing is untouched and words that are already
+    in Urdu script are never sent for rewriting.
+    """
+    tokens = segment.text.split()
+    source = [word.word for word in segment.words] or tokens
+    converted = _latin_words_to_urdu_script(source)
+    if not converted:
+        return segment
+
+    def apply(original: str, index: int) -> str:
+        if index not in converted:
+            return original
+        return _LATIN_CORE.sub(lambda _match: converted[index], original, count=1)
+
+    words = tuple(
+        replace(word, word=apply(word.word, index))
+        for index, word in enumerate(segment.words)
+    )
+    # Keep the punctuated transcript when it lines up with the timed words.
+    if len(tokens) == len(source) and all(
+        _has_latin_letters(token) == _has_latin_letters(word)
+        for token, word in zip(tokens, source)
+    ):
+        text = " ".join(apply(token, index) for index, token in enumerate(tokens))
+    else:
+        text = " ".join(word.word for word in words)
+    return replace(segment, text=text, words=words)
+
+
 def select_deepgram_configuration(
     speaking_language: SpeakingLanguage | str,
     configured_model: str | None,
@@ -1012,6 +1209,7 @@ def transcribe_video(
     *,
     method: str = "direct",
     speaking_language: SpeakingLanguage | str = SpeakingLanguage.URDU,
+    caption_language: CaptionLanguage | str | None = None,
     ffmpeg_binary: str = "ffmpeg",
     duration: float | None = None,
     on_progress: Callable[[float], None] | None = None,
@@ -1043,6 +1241,9 @@ def transcribe_video(
         for segment in raw_segments_generator:
             if check_cancelled and check_cancelled():
                 raise CaptionCancelledError("Caption processing cancelled")
+
+            if method == "direct" and caption_language == CaptionLanguage.URDU:
+                segment = convert_segment_to_urdu_script(segment)
 
             collected_segments.append(segment)
 

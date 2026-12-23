@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app.core.config import get_settings
-from app.core.caption_options import SpeakingLanguage
+from app.core.caption_options import CaptionLanguage, SpeakingLanguage
 from app.services.caption_repository import CaptionJobRepository
 from app.services.caption_enrichment import (
     CaptionEnrichmentInput,
@@ -253,11 +253,21 @@ def process_job(job: dict, repository: CaptionJobRepository) -> None:
             speaking_language = job.get(
                 "speaking_language", SpeakingLanguage.URDU.value
             )
+            caption_language = job.get("caption_language")
+            if (
+                caption_language is None
+                and job.get("method", "direct") == "direct"
+                and speaking_language != SpeakingLanguage.ENGLISH.value
+            ):
+                # Jobs without a stored caption language: "direct" captions of Urdu
+                # speech are Urdu captions.
+                caption_language = CaptionLanguage.URDU.value
             raw_segments = transcribe_video(
                 video_path,
                 transcriber,
                 method=job.get("method", "direct"),
                 speaking_language=speaking_language,
+                caption_language=caption_language,
                 ffmpeg_binary=settings.ffmpeg_binary,
                 duration=duration,
                 on_progress=handle_progress,
