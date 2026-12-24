@@ -19,6 +19,7 @@ from app.schemas.video import (
     CaptionEditResponse,
     CaptionExportRequest,
     CaptionExportResponse,
+    ExportProgressResponse,
     FontAssetListResponse,
     FontAssetResponse,
     VideoUploadCompleteRequest,
@@ -34,6 +35,11 @@ from app.services.r2_service import (
     generate_presigned_upload_url,
     upload_bytes_to_r2,
     upload_file_to_r2,
+)
+from app.services.export_progress import (
+    finish_export_progress,
+    get_export_progress,
+    start_export_progress,
 )
 from app.services.font_service import FontValidationError, validate_font
 from app.services.caption_enrichment import emphasis_is_whole_word
@@ -418,6 +424,16 @@ async def get_video_playback_url(
         )
 
 
+@router.get("/{video_id}/export-progress", response_model=ExportProgressResponse)
+async def get_video_export_progress(
+    video_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ExportProgressResponse:
+    # Exports are stored per user, so another user's video simply reads as "idle".
+    stage, percent = get_export_progress(str(current_user.id), video_id)
+    return ExportProgressResponse(stage=stage, percent=percent)
+
+
 @router.post("/{video_id}/export", response_model=CaptionExportResponse)
 async def export_captioned_video(
     video_id: str,
@@ -490,6 +506,7 @@ async def export_captioned_video(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An export is already in progress for this video.")
 
     export_key = f"users/{user_id}/videos/{video_id}/exports/captioned.mp4"
+    progress = start_export_progress(user_id, video_id)
     try:
         def process_export() -> None:
             with TemporaryDirectory(prefix="pakcut-export-") as temp_dir:
@@ -499,7 +516,9 @@ async def export_captioned_video(
                 output = directory / "captioned.mp4"
                 export_style = payload.style
                 fonts_dir = None
+                progress.preparing()
                 download_object_to_file(response.data["storage_path"], source)
+                progress.preparing(0.6)
                 font_families: dict[str, str] = {}
                 if font_records:
                     fonts_dir = directory / "fonts"
@@ -594,6 +613,7 @@ async def export_captioned_video(
                         ),
                         encoding="utf-8",
                     )
+                progress.rendering()
                 render_captioned_video(
                     source,
                     ass_file,
@@ -601,8 +621,16 @@ async def export_captioned_video(
                     get_settings().ffmpeg_binary,
                     fonts_dir=merged_fonts_dir or fonts_dir,
                     export_settings=payload.export_settings,
+                    on_progress=progress.rendering,
+                    ffprobe_binary=get_settings().ffprobe_binary,
                 )
-                upload_file_to_r2(output, export_key)
+                progress.saving()
+                output_size = output.stat().st_size
+                upload_file_to_r2(
+                    output,
+                    export_key,
+                    on_bytes=lambda count: progress.add_uploaded_bytes(count, output_size),
+                )
 
         def process_export_in_turn() -> None:
             # Waits for a running caption job or another export to finish first.
@@ -639,6 +667,7 @@ async def export_captioned_video(
         delete_object_from_r2(export_key)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Captioned video export failed.") from exc
     finally:
+        finish_export_progress(user_id, video_id)
         lock.release()
 
 

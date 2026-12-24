@@ -175,6 +175,13 @@ class CaptionExportRequest(BaseModel):
     export_settings: ExportSettings = Field(default_factory=ExportSettings)
 
 
+class ExportProgressResponse(BaseModel):
+    """Progress of a running export. ``idle`` means that no export is running."""
+
+    stage: Literal["idle", "queued", "preparing", "rendering", "saving"] = "idle"
+    percent: int = Field(0, ge=0, le=100)
+
+
 class CaptionExportResponse(BaseModel):
     video_id: str
     export_url: str

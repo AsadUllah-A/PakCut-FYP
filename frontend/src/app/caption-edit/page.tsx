@@ -1,7 +1,10 @@
 "use client";
 import "@/components/caption-editor/caption-editor-skin.css";
 import CaptionSidebar from "@/components/caption-editor/CaptionSidebar";
-import ExportVideoDialog, { type ExportSettings } from "@/components/ExportVideoDialog";
+import ExportVideoDialog, {
+  type ExportSettings,
+  type ExportStage,
+} from "@/components/ExportVideoDialog";
 import { Suspense, useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
@@ -661,10 +664,16 @@ function CaptionEditorContent() {
   const [exportState, setExportState] = useState<{
     status: "idle" | "processing" | "done" | "error";
     progress: number;
+    stage?: ExportStage;
+    secondsLeft?: number | null;
     url?: string;
+    fileName?: string;
     error?: string;
   }>({ status: "idle", progress: 0 });
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
+  const [lastExportSettings, setLastExportSettings] = useState<ExportSettings | null>(null);
+  // The export window borrows the preview, so editing controls on it are hidden meanwhile.
+  const isExportPreview = isExportDialogOpen && exportState.status !== "idle";
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [captionPosition, setCaptionPosition] = useState({ x: 50, y: 80 });
   const [isDraggingCaption, setIsDraggingCaption] = useState(false);
@@ -1213,6 +1222,80 @@ function CaptionEditorContent() {
       setIsMuted(nextMuted);
     }
   };
+
+  // While the export window shows the preview, the video plays muted in a loop. Afterwards
+  // the editor gets it back at the same position and with the same sound setting.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!isExportPreview || !video) return;
+    const previousTime = video.currentTime;
+    const previousMuted = video.muted;
+    video.muted = true;
+    video.loop = true;
+    video.currentTime = 0;
+    video.play().catch(() => {});
+    return () => {
+      video.pause();
+      video.loop = false;
+      video.muted = previousMuted;
+      video.currentTime = previousTime;
+      setCurrentTime(previousTime);
+    };
+  }, [isExportPreview]);
+
+  useEffect(() => {
+    if (!isExportPreview) return;
+    if (exportState.status === "error") videoRef.current?.pause();
+    // "Try again" keeps the window open, so the preview has to be started again.
+    if (exportState.status === "processing") videoRef.current?.play().catch(() => {});
+  }, [exportState.status, isExportPreview]);
+
+  // Ask the server how far the export is. The first render reading is the starting point
+  // for the time estimate.
+  useEffect(() => {
+    if (exportState.status !== "processing" || !videoId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let renderStart: { at: number; percent: number } | null = null;
+    const poll = async () => {
+      try {
+        const update = await apiFetch<{ stage: ExportStage | "idle"; percent: number }>(
+          `/api/videos/${videoId}/export-progress`
+        );
+        if (cancelled) return;
+        if (update.stage !== "idle") {
+          const stage = update.stage;
+          let secondsLeft: number | null = null;
+          if (stage === "rendering") {
+            renderStart ??= { at: Date.now(), percent: update.percent };
+            const elapsed = (Date.now() - renderStart.at) / 1000;
+            const gained = update.percent - renderStart.percent;
+            if (elapsed >= 4 && gained >= 3) {
+              secondsLeft = (elapsed / gained) * (100 - update.percent);
+            }
+          }
+          setExportState((previous) =>
+            previous.status === "processing"
+              ? {
+                  ...previous,
+                  stage,
+                  secondsLeft,
+                  progress: Math.max(previous.progress, update.percent),
+                }
+              : previous
+          );
+        }
+      } catch {
+        // The export request itself reports real failures; a missed reading is harmless.
+      }
+      if (!cancelled) timer = setTimeout(poll, 1200);
+    };
+    timer = setTimeout(poll, 600);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [exportState.status, videoId]);
 
   /** Show the fullscreen controls, then let them fade out again while the video plays. */
   const revealFullscreenControls = useCallback(() => {
@@ -1888,7 +1971,17 @@ function CaptionEditorContent() {
     setFontFamily(value);
   };
 
+  const startDownload = (url: string, fileName?: string) => {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName || `pakcut-captioned-${videoId}.mp4`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   const handleExport = async (exportSettings: ExportSettings) => {
+    setLastExportSettings(exportSettings);
     if (!videoId || captions.length === 0) {
       setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
       return;
@@ -1902,7 +1995,7 @@ function CaptionEditorContent() {
       return;
     }
 
-    setExportState({ status: "processing", progress: 0 });
+    setExportState({ status: "processing", progress: 0, stage: "preparing" });
     try {
       if (!videoDimensions || !previewFontsReady || !customFontsReady) {
         throw new Error(
@@ -2122,19 +2215,26 @@ function CaptionEditorContent() {
       if (!exportResult.export_url) {
         throw new Error("The backend did not return a captioned video.");
       }
-      const link = document.createElement("a");
-      link.href = exportResult.export_url;
-      link.download = exportResult.file_name || `pakcut-captioned-${videoId}.mp4`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setExportState({ status: "done", progress: 100, url: exportResult.export_url });
-    } catch (error) {
+      startDownload(exportResult.export_url, exportResult.file_name);
       setExportState({
-        status: "error",
-        progress: 0,
-        error: error instanceof ApiError ? error.message : "Captioned video export failed.",
+        status: "done",
+        progress: 100,
+        url: exportResult.export_url,
+        fileName: exportResult.file_name,
       });
+    } catch (error) {
+      // fetch() throws a TypeError when the server restarts or the connection drops.
+      const message =
+        error instanceof TypeError
+          ? "The server did not respond. Try again, or choose a lower quality."
+          : error instanceof Error && error.message
+            ? error.message
+            : "Captioned video export failed.";
+      setExportState((previous) => ({
+        status: "error",
+        progress: previous.progress,
+        error: message,
+      }));
     }
   };
 
@@ -2667,18 +2767,25 @@ function CaptionEditorContent() {
             {exportState.status === "processing"
               ? `Exporting ${exportState.progress}%`
               : exportState.status === "error"
-              ? exportState.error
+              ? "Export stopped"
               : "Transcription ready"}
           </div>
           <button
-            onClick={() => setIsExportDialogOpen(true)}
+            onClick={() => {
+              // A running export is shown again; a finished one makes room for a new export.
+              if (exportState.status !== "processing") {
+                setExportState({ status: "idle", progress: 0 });
+              }
+              setIsExportDialogOpen(true);
+            }}
             disabled={
-              exportState.status === "processing" ||
-              (selectedTemplateId === "noun_pop" && !nounPopReady)
+              exportState.status !== "processing" &&
+              selectedTemplateId === "noun_pop" &&
+              !nounPopReady
             }
             className="sk-btn sk-btn-on h-[30px] px-4 text-[13px] font-bold"
           >
-            Export Video
+            {exportState.status === "processing" ? "View Export" : "Export Video"}
           </button>
           <div className="relative">
             <button
@@ -2702,7 +2809,25 @@ function CaptionEditorContent() {
           <ExportVideoDialog
             disabled={selectedTemplateId === "noun_pop" && !nounPopReady}
             status={exportState.status}
+            stage={exportState.stage ?? "preparing"}
+            progress={exportState.progress}
+            secondsLeft={exportState.secondsLeft ?? null}
             error={exportState.error}
+            exportedUrl={exportState.url}
+            initialSettings={lastExportSettings}
+            previewRef={previewContainerRef}
+            previewAspectRatio={
+              videoDimensions ? videoDimensions.width / videoDimensions.height : 9 / 16
+            }
+            isPlaying={isPlaying}
+            currentTime={currentTime}
+            duration={duration}
+            onTogglePlay={togglePlay}
+            onPausePreview={() => videoRef.current?.pause()}
+            onDownload={() => {
+              if (exportState.url) startDownload(exportState.url, exportState.fileName);
+            }}
+            onChangeSettings={() => setExportState({ status: "idle", progress: 0 })}
             onClose={() => setIsExportDialogOpen(false)}
             onExport={handleExport}
           />
@@ -2780,14 +2905,14 @@ function CaptionEditorContent() {
             {/* Mode Toggle Badge */}
             <div
               className={`absolute top-3 left-1/2 -translate-x-1/2 bg-black/60 border border-white/10 px-3 py-1 rounded-full text-[10px] text-gray-300 pointer-events-none z-20 ${
-                isFullscreen ? "hidden" : ""
+                isFullscreen || isExportPreview ? "hidden" : ""
               }`}
             >
               Drag text to move ({positionMode === "group" ? "Group Mode" : "Word Mode"})
             </div>
             <div
               className={`sk-well absolute top-2.5 right-2.5 z-20 gap-1 p-[3px] text-[11px] ${
-                isFullscreen ? "hidden" : "flex"
+                isFullscreen || isExportPreview ? "hidden" : "flex"
               }`}
             >
               <button
@@ -2895,7 +3020,8 @@ function CaptionEditorContent() {
                       currentDisplayState.visibleWords.length,
                       word.id === currentDisplayState.activeWordIdInChunk
                     );
-                    const isSelected = positionMode === "word" && word.id === selectedWordId;
+                    const isSelected =
+                      !isExportPreview && positionMode === "word" && word.id === selectedWordId;
                     const wordMetric = currentMotionLayout.metrics.find(
                       (metric) => metric.id === word.id
                     );

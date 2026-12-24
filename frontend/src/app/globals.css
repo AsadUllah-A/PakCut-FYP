@@ -400,3 +400,48 @@ input, textarea, [contenteditable="true"] {
 .animate-scale-up { animation: scaleUp 0.2s ease-out forwards; }
 .animate-slide-left { animation: slideLeft 0.25s cubic-bezier(0.2, 0, 0, 1) forwards; }
 .animate-slide-up { animation: slideUp 0.25s cubic-bezier(0.2, 0, 0, 1) forwards; }
+
+/* Export window: tick drawn when the video is ready */
+.export-pop {
+  animation: export-pop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.export-ring {
+  transform-origin: center;
+  animation: export-ring 0.9s ease-out 0.15s both;
+}
+.export-tick {
+  stroke-dasharray: 1;
+  animation: export-tick 0.4s ease-out 0.3s both;
+}
+@keyframes export-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes export-ring {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+@keyframes export-tick {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .export-pop,
+  .export-ring,
+  .export-tick {
+    animation-duration: 0.01ms;
+    animation-delay: 0s;
+  }
+}

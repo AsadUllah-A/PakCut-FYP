@@ -1,6 +1,7 @@
 import os
 from io import BytesIO
 from pathlib import Path
+from typing import Callable
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -79,13 +80,22 @@ def download_object_to_file(object_key: str, destination: Path) -> None:
     s3_client.download_file(R2_BUCKET_NAME, object_key, str(destination))
 
 
-def upload_file_to_r2(source: Path, object_key: str, content_type: str = "video/mp4") -> None:
-    """Upload a processed object to the caller-selected, server-derived key."""
+def upload_file_to_r2(
+    source: Path,
+    object_key: str,
+    content_type: str = "video/mp4",
+    on_bytes: Callable[[int], None] | None = None,
+) -> None:
+    """Upload a processed object to the caller-selected, server-derived key.
+
+    ``on_bytes`` receives the size of every uploaded part, possibly from several threads.
+    """
     s3_client.upload_file(
         str(source),
         R2_BUCKET_NAME,
         object_key,
         ExtraArgs={"ContentType": content_type},
+        Callback=on_bytes,
     )
 
 
