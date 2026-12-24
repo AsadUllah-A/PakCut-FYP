@@ -38,8 +38,15 @@ export type CaptionFontOption = { label: string; family: string };
  * in URDU_CAPTION_FONTS (captionLayout.ts), otherwise the preview and export replace it.
  */
 export const URDU_FONT_OPTIONS: CaptionFontOption[] = [
-  { label: "Noto Sans Arabic", family: "Noto Sans Arabic" },
-  { label: "Noto Nastaliq Urdu", family: "Noto Nastaliq Urdu" },
+  { label: "Noto Sans Arabic (Default)", family: "Noto Sans Arabic" },
+  { label: "Noto Nastaliq Urdu (Nastaliq)", family: "Noto Nastaliq Urdu" },
+  { label: "Gulzar (Nastaliq)", family: "Gulzar" },
+  { label: "IBM Plex Sans Arabic (Modern)", family: "IBM Plex Sans Arabic" },
+  { label: "Harmattan (Simple)", family: "Harmattan" },
+  { label: "Scheherazade New (Naskh)", family: "Scheherazade New" },
+  { label: "Lateef (Naskh)", family: "Lateef" },
+  { label: "Lalezar (Bold headline)", family: "Lalezar" },
+  { label: "Rakkas (Decorative)", family: "Rakkas" },
 ];
 
 /** Fonts offered for English and Roman Urdu captions. */
