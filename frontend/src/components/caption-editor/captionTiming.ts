@@ -15,7 +15,34 @@
 
 export const MIN_CAPTION_DURATION = 0.1;
 export const MIN_WORD_DURATION = 0.02;
+/** Below this a caption only flashes for a few frames, so viewers cannot see it. */
+export const MIN_VISIBLE_DURATION = 0.2;
+/** Shortest caption that can be added; also the length short captions are repaired to. */
+export const MIN_READABLE_DURATION = 0.5;
 const EPSILON = 0.0005;
+
+// Limits of the save endpoint (backend app/schemas/caption.py). Keep in sync.
+const MAX_ID_CHARS = 128;
+const MAX_TEXT_CHARS = 4000;
+const MAX_WORD_CHARS = 200;
+const WORD_TOO_LONG = `A word can have at most ${MAX_WORD_CHARS} characters.`;
+
+/** The same ID when it fits, otherwise a shorter one that is always the same for that ID. */
+export function fitId(id: string): string {
+  if (id.length <= MAX_ID_CHARS) return id;
+  let first = 0x811c9dc5;
+  let second = 0x1000193;
+  for (let index = 0; index < id.length; index += 1) {
+    first = Math.imul(first ^ id.charCodeAt(index), 0x01000193);
+    second = Math.imul(second ^ id.charCodeAt(index), 0x85ebca6b);
+  }
+  const hash = [first, second].map((part) => (part >>> 0).toString(16).padStart(8, "0")).join("");
+  return `${id.slice(0, 100)}-${hash}`;
+}
+
+/** Empty text is stored as "no text"; the server refuses an empty string. */
+const fitOptionalText = (value: string | null | undefined, maxChars: number): string | null =>
+  value?.trim() ? value.slice(0, maxChars) : null;
 
 export type TimedWord = {
   id: string;
@@ -140,6 +167,10 @@ export function insertWordsAtCaptionGap<T extends TimedCaption>(
     return { ok: false, error: "Enter one or more words and create unique word IDs." };
   }
 
+  if (texts.some((text) => text.trim().length > MAX_WORD_CHARS)) {
+    return { ok: false, error: WORD_TOO_LONG };
+  }
+
   const selectedWord = caption.words[selectedIndex];
   const previousWord = caption.words[selectedIndex - 1];
   const nextWord = caption.words[selectedIndex + 1];
@@ -218,6 +249,10 @@ export function replaceWordTextWithWords<T extends TimedCaption>(
     )
   ) {
     return { ok: false, error: "Unique word IDs could not be created." };
+  }
+
+  if (newTexts.some((newText) => newText.length > MAX_WORD_CHARS)) {
+    return { ok: false, error: WORD_TOO_LONG };
   }
 
   const selectedWord = caption.words[selectedIndex];
@@ -642,6 +677,105 @@ export function findFreeSlotAtTime(
   return { start, end: roundTime(end) };
 }
 
+export type NewCaptionSlot =
+  | { ok: true; start: number; end: number }
+  | { ok: false; reason: "occupied" }
+  | { ok: false; reason: "too-small"; free: number };
+
+/**
+ * Place for a new caption at the playhead. It starts at the playhead, or a little earlier when
+ * the gap would otherwise leave too little time to read it.
+ */
+export function findNewCaptionSlot(
+  captions: readonly TimedCaption[],
+  atTime: number,
+  mediaDuration: number,
+  desiredDuration = 2
+): NewCaptionSlot {
+  if (!Number.isFinite(atTime)) return { ok: false, reason: "occupied" };
+  const at = roundTime(Math.max(0, atTime));
+  const mediaEnd =
+    Number.isFinite(mediaDuration) && mediaDuration > 0 ? floorTime(mediaDuration) : Infinity;
+  const isOccupied = captions.some(
+    (caption) => at >= caption.start - EPSILON && at < caption.end - EPSILON
+  );
+  if (isOccupied || at > mediaEnd + EPSILON) return { ok: false, reason: "occupied" };
+
+  let lower = 0;
+  let upper = mediaEnd;
+  for (const caption of captions) {
+    if (caption.end <= at + EPSILON) lower = Math.max(lower, caption.end);
+    else upper = Math.min(upper, caption.start);
+  }
+  const free = roundTime(upper - lower);
+  if (free < MIN_READABLE_DURATION - EPSILON) return { ok: false, reason: "too-small", free };
+  const start = Math.max(lower, Math.min(at, upper - MIN_READABLE_DURATION));
+  return {
+    ok: true,
+    start: roundTime(start),
+    end: roundTime(Math.min(start + desiredDuration, upper)),
+  };
+}
+
+export const isTooShortToSee = (caption: TimedCaption): boolean =>
+  caption.end - caption.start < MIN_VISIBLE_DURATION - EPSILON;
+
+/**
+ * Lengthen captions that are too short to see. Free time around the caption is used first.
+ * With `borrow`, a longer neighbour gives up part of its time, but stays readable itself.
+ */
+export function lengthenShortCaptions<T extends TimedCaption>(
+  captions: readonly T[],
+  mediaDuration: number,
+  options: { ids?: readonly string[]; borrow: boolean }
+): { captions: T[]; remaining: number } {
+  const result = sortCaptions(captions);
+  const mediaEnd =
+    Number.isFinite(mediaDuration) && mediaDuration > 0 ? floorTime(mediaDuration) : Infinity;
+  const wanted = options.ids ? new Set(options.ids) : null;
+
+  for (let index = 0; index < result.length; index += 1) {
+    const caption = result[index];
+    if (!isTooShortToSee(caption) || (wanted && !wanted.has(caption.id))) continue;
+    const previous = result[index - 1];
+    const next = result[index + 1];
+    let lower = Math.min(previous ? previous.end : 0, caption.start);
+    let upper = Math.max(next ? next.start : mediaEnd, caption.end);
+
+    if (options.borrow) {
+      const spare = (neighbour: T | undefined) =>
+        neighbour ? Math.max(0, neighbour.end - neighbour.start - MIN_READABLE_DURATION) : 0;
+      let missing = MIN_READABLE_DURATION - (upper - lower);
+      if (missing > EPSILON && next && next.start <= upper + EPSILON) {
+        const taken = Math.min(missing, spare(next));
+        if (taken > EPSILON) {
+          upper = roundTime(next.start + taken);
+          result[index + 1] = applyWindow(next, upper, next.end);
+          missing -= taken;
+        }
+      }
+      if (missing > EPSILON && previous && previous.end >= lower - EPSILON) {
+        const taken = Math.min(missing, spare(previous));
+        if (taken > EPSILON) {
+          lower = roundTime(previous.end - taken);
+          result[index - 1] = applyWindow(previous, previous.start, lower);
+        }
+      }
+    }
+
+    const end = Math.min(upper, Math.max(caption.end, caption.start + MIN_READABLE_DURATION));
+    const start = Math.max(lower, Math.min(caption.start, end - MIN_READABLE_DURATION));
+    result[index] = {
+      ...caption,
+      start: roundTime(start),
+      end: roundTime(end),
+      words: retimeWords(caption.words, roundTime(start), roundTime(end)) as T["words"],
+    };
+  }
+
+  return { captions: result, remaining: result.filter(isTooShortToSee).length };
+}
+
 // ---------------------------------------------------------------------------
 // Persistence snapshot (what is sent to PUT /captions/timeline)
 // ---------------------------------------------------------------------------
@@ -679,12 +813,16 @@ export type CaptionSegmentSnapshot = {
  * blank text are not persisted (they cannot be displayed or exported), and
  * words are clamped into their caption so the server never sees a stray value.
  */
+/**
+ * What is sent to the server. One caption the server refuses would block saving all of them,
+ * so everything here is kept inside the limits of `TimelineSegmentEdit` in the backend.
+ */
 export function buildSegmentSnapshot(captions: readonly TimedCaption[]): CaptionSegmentSnapshot[] {
   return sortCaptions(captions)
     .filter((caption) => caption.text.trim().length > 0)
     .map((caption) => {
       const start = roundTime(caption.start);
-      const end = roundTime(caption.end);
+      const end = Math.max(roundTime(caption.end), roundTime(start + 0.001));
       const words: CaptionSegmentSnapshot["words"] = [];
       for (const word of caption.words) {
         const text = word.text.trim();
@@ -706,15 +844,16 @@ export function buildSegmentSnapshot(captions: readonly TimedCaption[]): Caption
           });
         }
       }
+      words.sort((left, right) => left.start - right.start);
       return {
-        id: caption.id,
+        id: fitId(caption.id),
         start,
         end,
         text: caption.text.trim(),
-        ...(caption.romanText !== undefined ? { roman_text: caption.romanText } : {}),
-        ...(caption.urduText !== undefined ? { urdu_text: caption.urduText } : {}),
-        ...(caption.emphasis !== undefined ? { emphasis: caption.emphasis } : {}),
-        ...(caption.enrichedFrom !== undefined ? { enriched_from: caption.enrichedFrom } : {}),
+        ...(caption.romanText !== undefined ? { roman_text: fitOptionalText(caption.romanText, MAX_TEXT_CHARS) } : {}),
+        ...(caption.urduText !== undefined ? { urdu_text: fitOptionalText(caption.urduText, MAX_TEXT_CHARS) } : {}),
+        ...(caption.emphasis !== undefined ? { emphasis: fitOptionalText(caption.emphasis, MAX_WORD_CHARS) } : {}),
+        ...(caption.enrichedFrom !== undefined ? { enriched_from: fitOptionalText(caption.enrichedFrom, MAX_TEXT_CHARS) } : {}),
         ...(caption.emphasisSource !== undefined
           ? { emphasis_source: caption.emphasisSource }
           : {}),
@@ -730,6 +869,37 @@ export function buildSegmentSnapshot(captions: readonly TimedCaption[]): Caption
         words,
       };
     });
+}
+
+type ServerCaption = {
+  id?: string | null;
+  start: number;
+  end: number;
+  text: string;
+  words?: ReadonlyArray<{ id?: string | null; word: string; start: number; end: number }> | null;
+};
+
+/** True when the server holds exactly this timeline (text, timing and words). */
+export function isSameTimeline(
+  snapshot: readonly CaptionSegmentSnapshot[],
+  server: readonly ServerCaption[]
+): boolean {
+  const comparable = (captions: readonly ServerCaption[]) =>
+    JSON.stringify(
+      captions.map((caption) => [
+        caption.id,
+        roundTime(caption.start),
+        roundTime(caption.end),
+        caption.text,
+        (caption.words ?? []).map((word) => [
+          word.id,
+          word.word,
+          roundTime(word.start),
+          roundTime(word.end),
+        ]),
+      ])
+    );
+  return comparable(snapshot) === comparable(server);
 }
 
 export const snapshotSignature = (snapshot: readonly CaptionSegmentSnapshot[]): string =>

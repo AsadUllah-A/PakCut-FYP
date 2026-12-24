@@ -8,6 +8,7 @@ import {
   formatRulerLabel,
   formatTimecode,
   getRulerStep,
+  isTooShortToSee,
   minCaptionDuration,
   moveCaption,
   parseTimecode,
@@ -69,6 +70,8 @@ export type CaptionTimelineProps<T extends TimedCaption> = {
   onTimingChange: (updated: T) => void;
   /** Returns a message when the caption could not be added. */
   onAddCaption: () => string | null;
+  /** Lengthens every caption that is too short to see. Returns a message if some remain. */
+  onFixShortCaptions: () => string | null;
   onDeleteCaption: (id: string) => void;
   onResetCaptions: () => void;
   canReset: boolean;
@@ -91,6 +94,7 @@ export default function CaptionTimeline<T extends TimedCaption>({
   onSeek,
   onTimingChange,
   onAddCaption,
+  onFixShortCaptions,
   onDeleteCaption,
   onResetCaptions,
   canReset,
@@ -344,6 +348,16 @@ export default function CaptionTimeline<T extends TimedCaption>({
     },
   };
 
+  const shortCaptionCount = useMemo(
+    () => captions.filter(isTooShortToSee).length,
+    [captions]
+  );
+
+  const handleFixShort = () => {
+    const message = onFixShortCaptions();
+    if (message) showNotice(message);
+  };
+
   const handleAdd = () => {
     const message = onAddCaption();
     if (message) showNotice(message);
@@ -398,6 +412,20 @@ export default function CaptionTimeline<T extends TimedCaption>({
           {notice && (
             <span role="status" className="text-[10px] text-amber-400">
               {notice}
+            </span>
+          )}
+          {!notice && shortCaptionCount > 0 && (
+            <span className="flex items-center gap-1.5 text-[11px] text-amber-400">
+              {shortCaptionCount === 1
+                ? "1 caption is too short to see"
+                : `${shortCaptionCount} captions are too short to see`}
+              <button
+                type="button"
+                onClick={handleFixShort}
+                className="font-semibold underline hover:text-amber-200"
+              >
+                Fix
+              </button>
             </span>
           )}
           <SaveIndicator
@@ -620,8 +648,7 @@ function SaveIndicator({
   onReload: () => void;
 }) {
   if (status === "idle") return null;
-  if (status === "pending") return <span className="text-xs text-gray-400">Unsaved changes…</span>;
-  if (status === "saving") return <span className="text-xs text-gray-300">Saving…</span>;
+  if (status === "pending" || status === "saving") return <span className="text-xs text-gray-300">Saving…</span>;
   if (status === "saved") return (
       <span className="flex items-center gap-1.5 text-xs font-semibold text-green-300">
         <span className="sk-led" /> Saved
@@ -631,7 +658,9 @@ function SaveIndicator({
   const isConflict = status === "conflict";
   return (
     <span className="text-[10px] text-red-400 flex items-center gap-1.5" title={error ?? undefined}>
-      {isConflict ? "Captions changed elsewhere" : "Save failed"}
+      <span className="max-w-[260px] truncate">
+        {isConflict ? "Captions changed elsewhere" : `Not saved yet: ${error ?? "no answer from server"}`}
+      </span>
       <button
         type="button"
         onClick={isConflict ? onReload : onRetry}
