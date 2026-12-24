@@ -299,6 +299,14 @@ const PACKAGED_CAPTION_FONTS = new Set([
   "Source Sans 3",
   "Ubuntu",
   "Work Sans",
+  // Urdu fonts
+  "Gulzar",
+  "IBM Plex Sans Arabic",
+  "Harmattan",
+  "Scheherazade New",
+  "Lateef",
+  "Lalezar",
+  "Rakkas",
 ]);
 
 // Padding of the caption background box in em of the caption size. Keep in sync with the

@@ -325,6 +325,13 @@ export const RTL_DEFAULT_FONT = "Noto Sans Arabic";
 const URDU_CAPTION_FONTS: ReadonlySet<string> = new Set([
   "Noto Sans Arabic",
   "Noto Nastaliq Urdu",
+  "Gulzar",
+  "IBM Plex Sans Arabic",
+  "Harmattan",
+  "Scheherazade New",
+  "Lateef",
+  "Lalezar",
+  "Rakkas",
 ]);
 
 /** Style-level font family exactly as the export will resolve it. */
