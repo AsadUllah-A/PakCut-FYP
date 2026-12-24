@@ -23,6 +23,7 @@ from app.services.font_metrics import (
     font_face_names,
     libass_font_size,
     resolve_font_face,
+    supports_urdu,
 )
 from app.services.motion_entrance import (
     WordEntrance,
@@ -81,6 +82,9 @@ class VideoExportError(RuntimeError):
     """Raised when a captioned video cannot be rendered."""
 
 
+_RTL_DEFAULT_FONT = "Noto Sans Arabic"
+# Always drawn with Noto Sans Arabic in right-to-left captions, whatever the server has installed.
+_RTL_SWAPPED_FONTS = frozenset({"sans-serif", "Arial", "Arial Bold", "Arial Black"})
 _TIMING_EPSILON = 0.001
 _METALLIC_GRADIENT_STOPS = (
     "#363c42",
@@ -461,15 +465,37 @@ def _font_name(font_family: str, font_weight: int) -> str:
     return base_name
 
 
-def _render_style(style: CaptionExportStyle, text: str) -> CaptionExportStyle:
-    if _caption_direction(style, text) == "rtl" and style.font_family in {
-        "sans-serif",
-        "Arial",
-        "Arial Bold",
-        "Arial Black",
-    }:
-        return style.model_copy(update={"font_family": "Noto Sans Arabic"})
-    return style
+def _urdu_safe_font_family(
+    font_family: str,
+    font_weight: int,
+    font_dirs: Sequence[Path],
+) -> str:
+    """The requested family, or Noto Sans Arabic when it cannot draw Urdu.
+
+    Without this, libass borrows missing letters from whatever font the server has. Those
+    letters can be empty boxes, and their widths differ from what the editor measured, so
+    neighbouring words overlap. Keep in sync with captionLayout.ts.
+    """
+    bold = font_weight >= 600
+    name = _installed_font_name(_font_name(font_family, font_weight), bold, font_dirs)
+    if font_family not in _RTL_SWAPPED_FONTS and supports_urdu(
+        name, bold=bold, font_dirs=font_dirs
+    ):
+        return font_family
+    return _RTL_DEFAULT_FONT
+
+
+def _render_style(
+    style: CaptionExportStyle,
+    text: str,
+    font_dirs: Sequence[Path] = (_PACKAGED_FONTS_DIR,),
+) -> CaptionExportStyle:
+    if _caption_direction(style, text) != "rtl":
+        return style
+    family = _urdu_safe_font_family(style.font_family, style.font_weight, font_dirs)
+    if family == style.font_family:
+        return style
+    return style.model_copy(update={"font_family": family})
 
 
 def _alignment(text_align: str) -> int:
@@ -541,6 +567,8 @@ def _format_word_text(
     text = displayed_word
     f_family = word.font_family or style.font_family
     f_weight = word.font_weight if word.font_weight is not None else style.font_weight
+    if word.font_family and _is_rtl_text(word.word):
+        f_family = _urdu_safe_font_family(f_family, f_weight, font_dirs)
     base_size = word.text_size if word.text_size is not None else style.text_size
 
     if word.color:
@@ -1102,7 +1130,7 @@ def build_ass(
         if is_noun_pop:
             segment_style, noun_pop_size_ratio = _noun_pop_style(style)
         else:
-            segment_style = _render_style(style, segment.text)
+            segment_style = _render_style(style, segment.text, resolved_font_dirs)
             if not segment_style.metallic_effect:
                 segment_style = segment_style.model_copy(
                     update={"outline_width": segment_style.outline_width * scale_factor}

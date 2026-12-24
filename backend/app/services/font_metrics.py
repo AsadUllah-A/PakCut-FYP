@@ -32,6 +32,9 @@ _MEASUREMENT_FONT_FILES = {
 }
 # name table IDs: 1 = family, 4 = full name, 16 = typographic family
 _NAME_IDS = frozenset({1, 4, 16})
+# Letters Urdu needs beyond Arabic, plus common shared ones. Several fonts (Rubik, DejaVu Sans)
+# contain Arabic but miss some of these, which shows up as empty boxes in the video.
+_URDU_REQUIRED_LETTERS = frozenset("ابتجدرسعفلمنوپٹچڈڑژکگںھہئیے")
 _REGULAR_WEIGHT = 400
 _BOLD_WEIGHT = 700
 
@@ -144,6 +147,29 @@ def resolve_font_face(
     target_weight = _BOLD_WEIGHT if bold else _REGULAR_WEIGHT
     # min() keeps the first of equal keys, so earlier directories win ties.
     return min(candidates, key=lambda face: (abs(face.weight - target_weight), face.italic))
+
+
+@lru_cache(maxsize=256)
+def _file_supports_urdu(path: Path, modified_ns: int) -> bool:
+    try:
+        if path.suffix.lower() in _COLLECTION_SUFFIXES:
+            font = TTFont(str(path), lazy=True, fontNumber=0)
+        else:
+            font = TTFont(str(path), lazy=True)
+        with font:
+            cmap = font.getBestCmap() or {}
+    except Exception:  # noqa: BLE001 - fontTools raises many types on malformed third-party files
+        logger.warning("Could not read the character map of %s", path, exc_info=True)
+        return False
+    return all(ord(letter) in cmap for letter in _URDU_REQUIRED_LETTERS)
+
+
+def supports_urdu(family: str, *, bold: bool, font_dirs: Iterable[Path] = ()) -> bool:
+    """Whether the face used for ``family`` contains every letter needed for Urdu."""
+    face = resolve_font_face(family, bold=bold, font_dirs=font_dirs)
+    if face is None:
+        return False
+    return _file_supports_urdu(face.path, face.path.stat().st_mtime_ns)
 
 
 def cell_height_ratio(family: str, *, bold: bool, font_dirs: Iterable[Path] = ()) -> float | None:
