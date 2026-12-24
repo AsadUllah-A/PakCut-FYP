@@ -17,7 +17,9 @@ import MotionTab from "@/components/caption-editor/MotionTab";
 import CaptionTimeline from "@/components/caption-editor/CaptionTimeline";
 import {
   buildSegmentSnapshot,
-  findFreeSlotAtTime,
+  findNewCaptionSlot,
+  fitId,
+  lengthenShortCaptions,
   insertWordsAtCaptionGap,
   mergeCaptionWithNext,
   replaceWordTextWithWords,
@@ -532,7 +534,7 @@ const segmentCaptions = (captions: readonly CaptionItem[]): CaptionItem[] => {
       const firstWord = words[0];
       let id = caption.id;
       if (index > 0) {
-        const baseId = `auto-${caption.id}-${firstWord.id}`;
+        const baseId = fitId(`auto-${caption.id}-${firstWord.id}`);
         id = baseId;
         let suffix = 2;
         while (usedIds.has(id)) {
@@ -667,7 +669,6 @@ function CaptionEditorContent() {
     stage?: ExportStage;
     secondsLeft?: number | null;
     url?: string;
-    fileName?: string;
     error?: string;
   }>({ status: "idle", progress: 0 });
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
@@ -1356,10 +1357,14 @@ function CaptionEditorContent() {
     return id;
   };
 
-  /** Adds a caption exactly at the playhead when that time is unoccupied. */
+  /** Adds a caption at the playhead when there is enough free time to read it. */
   const handleAddCaption = (): string | null => {
-    const slot = findFreeSlotAtTime(captions, currentTime, duration);
-    if (!slot) return "No free space at the playhead. Seek to an available point on the timeline.";
+    const slot = findNewCaptionSlot(captions, currentTime, duration);
+    if (!slot.ok) {
+      return slot.reason === "too-small"
+        ? `Only ${slot.free.toFixed(2)} sec is free here, too short to read. Use "Add words" on a nearby caption, or shorten it first.`
+        : "No free space at the playhead. Seek to an available point on the timeline.";
+    }
     const id = createCaptionId(captions);
     const newCap: CaptionItem = {
       id,
@@ -1394,9 +1399,24 @@ function CaptionEditorContent() {
       [createCaptionId(captions), createCaptionId(captions)]
     );
     if (!result.ok) return result.error;
-    setCaptions(result.captions);
+    // A split can leave a piece of a few milliseconds. Let it use the free time next to it.
+    const previousIds = new Set(captions.map((caption) => caption.id));
+    const pieceIds = result.captions
+      .filter((caption) => caption.id === captionId || !previousIds.has(caption.id))
+      .map((caption) => caption.id);
+    setCaptions(
+      lengthenShortCaptions(result.captions, duration, { ids: pieceIds, borrow: false }).captions
+    );
     setSelectedCaptionId(result.createdCaption.id);
     return null;
+  };
+
+  const handleFixShortCaptions = (): string | null => {
+    const result = lengthenShortCaptions(captions, duration, { borrow: true });
+    setCaptions(result.captions);
+    return result.remaining > 0
+      ? `${result.remaining} could not be lengthened. Merge ${result.remaining === 1 ? "it" : "them"} with a nearby caption.`
+      : null;
   };
 
   const handleMergeCaption = (captionId: string): string | null => {
@@ -1971,17 +1991,24 @@ function CaptionEditorContent() {
     setFontFamily(value);
   };
 
-  const startDownload = (url: string, fileName?: string) => {
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName || `pakcut-captioned-${videoId}.mp4`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+  /**
+   * Starts the file download inside a hidden frame. Clicking a link to another domain counts
+   * as leaving the page: with unsaved edits the browser asked "Leave site?", and "Cancel"
+   * also cancelled the download. The server's response header sets the file name.
+   */
+  const startDownload = (url: string) => {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.title = "Video download";
+    frame.src = url;
+    document.body.appendChild(frame);
+    window.setTimeout(() => frame.remove(), 120_000);
   };
 
   const handleExport = async (exportSettings: ExportSettings) => {
     setLastExportSettings(exportSettings);
+    // Store pending edits first, so nothing is lost if the page is closed after the export.
+    retrySegmentSave();
     if (!videoId || captions.length === 0) {
       setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
       return;
@@ -2215,12 +2242,11 @@ function CaptionEditorContent() {
       if (!exportResult.export_url) {
         throw new Error("The backend did not return a captioned video.");
       }
-      startDownload(exportResult.export_url, exportResult.file_name);
+      startDownload(exportResult.export_url);
       setExportState({
         status: "done",
         progress: 100,
         url: exportResult.export_url,
-        fileName: exportResult.file_name,
       });
     } catch (error) {
       // fetch() throws a TypeError when the server restarts or the connection drops.
@@ -2825,7 +2851,7 @@ function CaptionEditorContent() {
             onTogglePlay={togglePlay}
             onPausePreview={() => videoRef.current?.pause()}
             onDownload={() => {
-              if (exportState.url) startDownload(exportState.url, exportState.fileName);
+              if (exportState.url) startDownload(exportState.url);
             }}
             onChangeSettings={() => setExportState({ status: "idle", progress: 0 })}
             onClose={() => setIsExportDialogOpen(false)}
@@ -3559,6 +3585,7 @@ function CaptionEditorContent() {
           onSeek={seekToTime}
           onTimingChange={handleTimingChange}
           onAddCaption={handleAddCaption}
+          onFixShortCaptions={handleFixShortCaptions}
           onDeleteCaption={handleDeleteCaption}
           onResetCaptions={() => void handleResetCaptions()}
           canReset={
