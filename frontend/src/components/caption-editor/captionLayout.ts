@@ -315,29 +315,46 @@ export function screenToVideoPx(
 }
 
 /**
- * Font the export draws RTL captions with when the user left the default sans-serif.
- * (backend `_render_style`: RTL + sans-serif/Arial -> Noto Sans Arabic). Return a bare family
- * name because callers embed it in a quoted canvas font shorthand.
+ * Font the export draws RTL captions with when the chosen font has no Urdu letters
+ * (backend `_urdu_safe_font_family`). The preview must measure words with the same font,
+ * otherwise words overlap in the exported video. Return a bare family name because callers
+ * embed it in a quoted canvas font shorthand.
  */
 export const RTL_DEFAULT_FONT = "Noto Sans Arabic";
-const RTL_SWAPPED_FONTS: ReadonlySet<string> = new Set([
-  "sans-serif",
-  "Arial",
-  "Arial Bold",
-  "Arial Black",
+/** Packaged fonts that contain every Urdu letter. The other packaged fonts do not. */
+const URDU_CAPTION_FONTS: ReadonlySet<string> = new Set([
+  "Noto Sans Arabic",
+  "Noto Nastaliq Urdu",
 ]);
 
 /** Style-level font family exactly as the export will resolve it. */
-export function resolveCaptionFontFamily(fontFamily: string, direction: CaptionDirection): string {
-  if (direction === "rtl" && RTL_SWAPPED_FONTS.has(fontFamily)) {
+export function resolveCaptionFontFamily(
+  fontFamily: string,
+  direction: CaptionDirection,
+  isCustomFont = false
+): string {
+  if (direction === "rtl" && !isCustomFont && !URDU_CAPTION_FONTS.has(fontFamily)) {
     return RTL_DEFAULT_FONT;
   }
   return fontFamily;
 }
 
+/** Same rule for a font chosen for a single word: only Arabic-script words are swapped. */
+export function resolveWordFontFamily(
+  fontFamily: string,
+  text: string,
+  isCustomFont = false
+): string {
+  return resolveCaptionFontFamily(
+    fontFamily,
+    /\p{Script=Arabic}/u.test(text) ? "rtl" : "ltr",
+    isCustomFont
+  );
+}
+
 /** The exact family name the export swaps to (for contract tests). */
 export function exportFontFamily(fontFamily: string, direction: CaptionDirection): string {
-  return direction === "rtl" && RTL_SWAPPED_FONTS.has(fontFamily) ? RTL_DEFAULT_FONT : fontFamily;
+  return resolveCaptionFontFamily(fontFamily, direction);
 }
 
 export type TimedWordAnchor = {

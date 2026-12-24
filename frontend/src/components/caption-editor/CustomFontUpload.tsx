@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { apiFetch, apiFetchBlob, ApiError } from "@/lib/api/client";
+import { fontCoverageError, readFontCoverage, type FontCoverage } from "./fontCoverage";
 
 export type FontAsset = {
   id: string;
@@ -20,6 +21,8 @@ type FontAssetListResponse = {
 type CustomFontUploadProps = {
   selectedFontId: string | null;
   requiredFontIds?: string[];
+  /** "rtl" for Urdu captions, "ltr" for English and Roman Urdu. */
+  captionDirection: "ltr" | "rtl";
   onSelect: (font: FontAsset | null) => void;
   onFontsReadyChange?: (ready: boolean, error: string | null) => void;
 };
@@ -41,12 +44,14 @@ function getErrorMessage(error: unknown, fallback: string) {
 export default function CustomFontUpload({
   selectedFontId,
   requiredFontIds = [],
+  captionDirection,
   onSelect,
   onFontsReadyChange,
 }: CustomFontUploadProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const loadedFontsRef = useRef<Map<string, FontFace>>(new Map());
+  const coverageRef = useRef<Map<string, FontCoverage | null>>(new Map());
   const [fonts, setFonts] = useState<FontAsset[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
@@ -66,6 +71,7 @@ export default function CustomFontUpload({
       if (loadedFontsRef.current.has(font.id)) return;
 
       const blob = await apiFetchBlob(`/api/videos/fonts/${font.id}/file`);
+      coverageRef.current.set(font.id, readFontCoverage(await blob.arrayBuffer()));
       const objectUrl = URL.createObjectURL(blob);
       objectUrlsRef.current.add(objectUrl);
       try {
@@ -137,6 +143,16 @@ export default function CustomFontUpload({
     onFontsReadyChange?.(false, null);
     try {
       await loadFont(font);
+      const coverageError = fontCoverageError(
+        coverageRef.current.get(font.id),
+        captionDirection
+      );
+      if (coverageError) {
+        // Keep the current font: the captions stay valid, so exporting is still possible.
+        setError(coverageError);
+        onFontsReadyChange?.(true, null);
+        return;
+      }
       onSelect(font);
       onFontsReadyChange?.(true, null);
       setStatus(`${font.display_name} selected.`);
@@ -159,6 +175,16 @@ export default function CustomFontUpload({
     }
     if (file.size === 0 || file.size > MAX_FILE_SIZE) {
       setError("Font files must be larger than 0 bytes and no larger than 10 MB.");
+      return;
+    }
+
+    const coverageError = fontCoverageError(
+      readFontCoverage(await file.arrayBuffer()),
+      captionDirection
+    );
+    if (coverageError) {
+      setStatus(null);
+      setError(coverageError);
       return;
     }
 
@@ -242,7 +268,9 @@ export default function CustomFontUpload({
             }}
             className="sk-field w-full h-[30px] px-3 text-xs"
           >
-            <option value="">Sans Serif (default)</option>
+            <option value="">
+              {captionDirection === "rtl" ? "Noto Sans Arabic (default)" : "Sans Serif (default)"}
+            </option>
             {fonts.map((font) => (
               <option key={font.id} value={font.id}>
                 {font.display_name}

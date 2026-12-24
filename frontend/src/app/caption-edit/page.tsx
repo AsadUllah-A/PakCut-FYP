@@ -6,7 +6,7 @@ import { Suspense, useState, useRef, useEffect, useMemo, useCallback } from "rea
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import CustomFontUpload, { FontAsset } from "@/components/caption-editor/CustomFontUpload";
-import { GOOGLE_FONT_OPTIONS } from "@/components/caption-editor/googleFonts";
+import { getCaptionFontOptions } from "@/components/caption-editor/googleFonts";
 import TemplatesTab, { TemplateStyle } from "@/components/caption-editor/TemplatesTab";
 import { silverChromeTextStyle } from "@/components/caption-editor/captionTextEffects";
 import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components/caption-editor/TransitionsTab";
@@ -36,6 +36,7 @@ import {
   percentToFramePx,
   referenceFontSizeToVideoPx,
   resolveCaptionFontFamily,
+  resolveWordFontFamily,
   resolveCaptionDirection,
   alignCaptionTokensToWords,
   emphasisAnchorIsInChunk,
@@ -207,7 +208,12 @@ function resolveCaptionWordVisual(
 ) {
   const font = {
     fontFamily:
-      word.style?.fontFamily ||
+      (word.style?.fontFamily &&
+        resolveWordFontFamily(
+          word.style.fontFamily,
+          word.text,
+          Boolean(word.style.fontAssetId)
+        )) ||
       (options.isNounPop ? options.nounPopFontFamily : options.fontFamily),
     fontWeight: word.style?.fontWeight || options.fontWeight,
     fontSize:
@@ -1058,7 +1064,7 @@ function CaptionEditorContent() {
             method: "PUT",
             body: JSON.stringify({
               positions,
-              custom_font_id: selectedFont?.id ?? null,
+              custom_font_id: selectedFontId,
               style,
               version: editVersionRef.current,
             }),
@@ -1098,7 +1104,7 @@ function CaptionEditorContent() {
     outlineColor,
     outlineWidth,
     primaryColor,
-    selectedFont,
+    selectedFontId,
     shadowBlur,
     shadowColor,
     textAlign,
@@ -1855,9 +1861,14 @@ function CaptionEditorContent() {
       }
       setSelectedFont(font);
       setSelectedFontId(font?.id ?? null);
-      if (font) setFontFamily(font.family_name);
+      if (font) {
+        setFontFamily(font.family_name);
+      } else if (selectedFontId) {
+        // The uploaded font's name means nothing once the font is deselected.
+        setFontFamily("sans-serif");
+      }
     },
-    [handleUpdateSelectedWordStyle, positionMode, selectedWordId]
+    [handleUpdateSelectedWordStyle, positionMode, selectedFontId, selectedWordId]
   );
 
   const handleFontFamilyChange = (value: string) => {
@@ -2120,7 +2131,7 @@ function CaptionEditorContent() {
   };
 
   const applyTemplateStyle = (style: Partial<TemplateStyle>) => {
-    if (style.fontFamily && !selectedFont) setFontFamily(style.fontFamily);
+    if (style.fontFamily && !selectedFontId) setFontFamily(style.fontFamily);
     if (style.fontWeight) setFontWeight(style.fontWeight);
     if (style.textSize) setTextSize(style.textSize);
     if (style.letterSpacing !== undefined) setLetterSpacing(style.letterSpacing);
@@ -2307,8 +2318,23 @@ function CaptionEditorContent() {
   // does the same instead of drawing a stroke.
   const captionHasBox = !isNounPop && !metallicEffect && backgroundOpacity > 0;
   const captionBoxPadding = BOX_PADDING_EM * textSize * frameScale;
-  // Same family the export draws with (RTL + default sans-serif -> Noto Sans Arabic).
-  const previewFontFamily = resolveCaptionFontFamily(effectiveFontFamily, captionDirection);
+  // Same family the export draws with (RTL + font without Urdu letters -> Noto Sans Arabic).
+  const previewFontFamily = resolveCaptionFontFamily(
+    effectiveFontFamily,
+    captionDirection,
+    Boolean(selectedFontId)
+  );
+  // The font actually drawn, so Urdu captions show an Urdu font even when the applied
+  // template asks for a font without Urdu letters.
+  const pickerWordStyle = positionMode === "word" ? selectedVisibleWord?.style : undefined;
+  const fontPickerValue =
+    pickerWordStyle?.fontFamily && selectedVisibleWord
+      ? resolveWordFontFamily(
+          pickerWordStyle.fontFamily,
+          selectedVisibleWord.text,
+          Boolean(pickerWordStyle.fontAssetId)
+        )
+      : previewFontFamily;
   const previewDirection: "ltr" | "rtl" =
     isNounPop &&
     currentDisplayState?.visibleWords.some((word) => /\p{Script=Arabic}/u.test(word.text))
@@ -2326,9 +2352,16 @@ function CaptionEditorContent() {
     captions.forEach((caption) =>
       caption.words.forEach((word) => {
         add(
-          word.style?.fontFamily || previewFontFamily,
+          word.style?.fontFamily
+            ? resolveWordFontFamily(
+                word.style.fontFamily,
+                word.text,
+                Boolean(word.style.fontAssetId)
+              )
+            : previewFontFamily,
           word.style?.fontWeight || fontWeight,
-          Boolean(word.style?.fontAssetId)
+          // Words without their own font use the caption font, which may be an uploaded one.
+          Boolean(word.style?.fontFamily ? word.style.fontAssetId : selectedFontId)
         );
       })
     );
@@ -3063,6 +3096,7 @@ function CaptionEditorContent() {
                     : selectedFontId
                 }
                 requiredFontIds={wordFontAssetIds}
+                captionDirection={captionDirection}
                 onSelect={handleCustomFontSelect}
                 onFontsReadyChange={handleCustomFontsReadyChange}
               />
@@ -3082,22 +3116,13 @@ function CaptionEditorContent() {
                 <div>
                   <label className="sk-label text-xs block mb-1">Font Family</label>
                   <select
-                    value={
-                      positionMode === "word" && selectedVisibleWord?.style?.fontFamily
-                        ? selectedVisibleWord.style.fontFamily
-                        : fontFamily
-                    }
+                    value={fontPickerValue}
                     onChange={(e) => {
                       handleFontFamilyChange(e.target.value);
                     }}
                     className="sk-field w-full h-[30px] px-3 text-xs"
                   >
-                    <option value="sans-serif">Sans Serif</option>
-                    <option value="serif">Serif</option>
-                    <option value="monospace">Monospace</option>
-                    <option value="'Courier New', Courier, monospace">Courier</option>
-                    <option value="Anton">Anton</option>
-                    {GOOGLE_FONT_OPTIONS.map((font) => (
+                    {getCaptionFontOptions(captionDirection, fontPickerValue).map((font) => (
                       <option key={font.family} value={font.family}>
                         {font.label}
                       </option>

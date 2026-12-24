@@ -30,3 +30,40 @@ export const GOOGLE_FONT_OPTIONS: GoogleFontOption[] = [
   { label: "Lobster", family: "Lobster", fileName: "Lobster.ttf" },
   { label: "Abril Fatface", family: "Abril Fatface", fileName: "AbrilFatface.ttf" },
 ];
+
+export type CaptionFontOption = { label: string; family: string };
+
+/**
+ * Fonts offered for Urdu captions. Every font here must contain all Urdu letters and be listed
+ * in URDU_CAPTION_FONTS (captionLayout.ts), otherwise the preview and export replace it.
+ */
+export const URDU_FONT_OPTIONS: CaptionFontOption[] = [
+  { label: "Noto Sans Arabic", family: "Noto Sans Arabic" },
+  { label: "Noto Nastaliq Urdu", family: "Noto Nastaliq Urdu" },
+];
+
+/** Fonts offered for English and Roman Urdu captions. */
+export const ENGLISH_FONT_OPTIONS: CaptionFontOption[] = [
+  { label: "Sans Serif", family: "sans-serif" },
+  { label: "Serif", family: "serif" },
+  { label: "Monospace", family: "monospace" },
+  { label: "Courier", family: "'Courier New', Courier, monospace" },
+  { label: "Anton", family: "Anton" },
+  ...GOOGLE_FONT_OPTIONS.map(({ label, family }) => ({ label, family })),
+];
+
+/**
+ * Font list for the caption language: Urdu captions are right-to-left, English and Roman Urdu
+ * are left-to-right. A current font outside the list (a template or uploaded font) is added,
+ * so the dropdown never shows a different font than the one in use.
+ */
+export function getCaptionFontOptions(
+  direction: "ltr" | "rtl",
+  currentFamily: string
+): CaptionFontOption[] {
+  const options = direction === "rtl" ? URDU_FONT_OPTIONS : ENGLISH_FONT_OPTIONS;
+  if (!currentFamily || options.some((option) => option.family === currentFamily)) {
+    return options;
+  }
+  return [{ label: currentFamily, family: currentFamily }, ...options];
+}
