@@ -8,9 +8,11 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 import unicodedata
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from app.schemas.video import (
     CaptionExportStyle,
@@ -1632,6 +1634,86 @@ def _resolution_filter(quality: str) -> str | None:
     )
 
 
+EXPORT_TIMEOUT_SECONDS = 3600
+
+
+def _probe_duration_seconds(input_path: Path, ffprobe_binary: str) -> float | None:
+    """Video length for the progress display. A failure only means no percentage is shown."""
+    try:
+        result = subprocess.run(
+            [
+                ffprobe_binary,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(input_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        duration = float(result.stdout.strip())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        logger.warning("Could not read the video length for export progress", exc_info=True)
+        return None
+    return duration if math.isfinite(duration) and duration > 0 else None
+
+
+def _run_ffmpeg_with_progress(
+    ffmpeg_args: Sequence[str],
+    duration: float,
+    on_progress: Callable[[float], None],
+) -> None:
+    """Run FFmpeg and report the rendered fraction (0 to 1) while it works.
+
+    Raises the same exceptions as ``subprocess.run(..., check=True, timeout=...)``.
+    """
+    # "-progress" writes key=value lines to stdout. Errors go to a file, because an unread
+    # stderr pipe could fill up and block FFmpeg.
+    args = [ffmpeg_args[0], "-nostats", "-progress", "pipe:1", *ffmpeg_args[1:]]
+    timed_out = threading.Event()
+    with tempfile.TemporaryFile() as error_file:
+        with subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=error_file,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ) as process:
+
+            def stop_on_timeout() -> None:
+                timed_out.set()
+                process.kill()
+
+            timer = threading.Timer(EXPORT_TIMEOUT_SECONDS, stop_on_timeout)
+            timer.daemon = True
+            timer.start()
+            try:
+                assert process.stdout is not None
+                for line in process.stdout:
+                    key, _, value = line.strip().partition("=")
+                    if key != "out_time_us" or not value.lstrip("-").isdigit():
+                        continue
+                    on_progress(max(0.0, min(1.0, int(value) / 1_000_000 / duration)))
+                return_code = process.wait()
+            except BaseException:
+                process.kill()
+                raise
+            finally:
+                timer.cancel()
+        if timed_out.is_set():
+            raise subprocess.TimeoutExpired(args, EXPORT_TIMEOUT_SECONDS)
+        if return_code != 0:
+            error_file.seek(0)
+            stderr = error_file.read().decode("utf-8", errors="replace")
+            raise subprocess.CalledProcessError(return_code, args, stderr=stderr)
+
+
 def render_captioned_video(
     input_path: Path,
     ass_path: Path | None,
@@ -1639,7 +1721,10 @@ def render_captioned_video(
     ffmpeg_binary: str = "ffmpeg",
     fonts_dir: Path | None = None,
     export_settings: ExportSettings | None = None,
+    on_progress: Callable[[float], None] | None = None,
+    ffprobe_binary: str = "ffprobe",
 ) -> None:
+    """Render the video. ``on_progress`` receives the finished fraction (0 to 1)."""
     selected_settings = export_settings or ExportSettings()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg_args = [
@@ -1696,14 +1781,18 @@ def render_captioned_video(
             str(output_path),
         ]
     )
+    duration = _probe_duration_seconds(input_path, ffprobe_binary) if on_progress else None
     try:
-        subprocess.run(
-            ffmpeg_args,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=3600,
-        )
+        if on_progress is not None and duration is not None:
+            _run_ffmpeg_with_progress(ffmpeg_args, duration, on_progress)
+        else:
+            subprocess.run(
+                ffmpeg_args,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=EXPORT_TIMEOUT_SECONDS,
+            )
     except FileNotFoundError as exc:
         raise VideoExportError("FFmpeg is not installed or configured") from exc
     except subprocess.TimeoutExpired as exc:
