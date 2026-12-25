@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import Response
 
 from app.api.dependencies import get_current_user
+from app.core.caption_templates import ENRICHED_CAPTION_TEMPLATE_NAMES
 from app.core.config import get_settings
 from app.core.media_lock import media_work_lock
 from app.supabase import supabase
@@ -454,12 +455,13 @@ async def export_captioned_video(
     if response.data.get("status") != "uploaded" or not response.data.get("storage_path"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Video upload is not complete.")
     template_id = response.data.get("template_id")
-    if template_id == "noun_pop":
+    if template_id in ENRICHED_CAPTION_TEMPLATE_NAMES:
         if any(
             not caption.urdu_text
             or caption.enriched_from != caption.text
             or (
-                caption.emphasis_source != "user"
+                template_id == "noun_pop"
+                and caption.emphasis_source != "user"
                 and not caption.emphasis_removed
                 and caption.emphasis is not None
                 and not caption.roman_text
@@ -468,7 +470,10 @@ async def export_captioned_video(
         ):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Noun Pop enrichment is incomplete. Retry enrichment before exporting.",
+                detail=(
+                    f"{ENRICHED_CAPTION_TEMPLATE_NAMES[template_id]} enrichment is "
+                    "incomplete. Retry enrichment before exporting."
+                ),
             )
         payload.captions = [
             caption.model_copy(
@@ -577,6 +582,10 @@ async def export_captioned_video(
                 if template_id == "noun_pop":
                     font_specs.extend(
                         [("Anton", 400), ("Noto Nastaliq Urdu", 400)]
+                    )
+                elif template_id == "word_layers":
+                    font_specs.extend(
+                        [("Bebas Neue", 400), ("Noto Nastaliq Urdu", 400)]
                     )
                 video_width, video_height = probe_video_dimensions(source, get_settings().ffprobe_binary)
                 if payload.video_meta and (

@@ -17,5 +17,27 @@
     "urdu_position_y_percent": 52,
     "max_width_ratio": 0.85,
     "urdu_line_height": 1.5
+  },
+  "word_layers": {
+    "default_text_size": 60,
+    "keyword_font_family": "Bebas Neue",
+    "keyword_font_weight": 400,
+    "keyword_font_size_height_ratio": 0.118,
+    "keyword_baseline_em": 0.35,
+    "keyword_color": "#F0C010",
+    "keyword_opacity": 0.6,
+    "keyword_position_x_percent": 50,
+    "keyword_position_y_percent": 50,
+    "urdu_font_family": "Noto Nastaliq Urdu",
+    "urdu_font_weight": 400,
+    "urdu_font_size_height_ratio": 0.045,
+    "urdu_baseline_em": 0.6,
+    "urdu_color": "#FFFFFF",
+    "urdu_outline_color": "#000000",
+    "urdu_outline_width_height_ratio": 0.01,
+    "urdu_position_x_percent": 50,
+    "urdu_position_y_percent": 50,
+    "max_width_ratio": 0.9,
+    "urdu_line_height": 1.5
   }
 }
