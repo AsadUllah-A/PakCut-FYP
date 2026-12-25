@@ -460,8 +460,7 @@ async def export_captioned_video(
             not caption.urdu_text
             or caption.enriched_from != caption.text
             or (
-                template_id == "noun_pop"
-                and caption.emphasis_source != "user"
+                caption.emphasis_source != "user"
                 and not caption.emphasis_removed
                 and caption.emphasis is not None
                 and not caption.roman_text

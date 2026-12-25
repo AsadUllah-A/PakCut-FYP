@@ -47,10 +47,8 @@ type Template = {
   category: string;
   label?: "NEW" | "POPULAR";
   preview: string;
-  /** Preview-only: oversized word drawn behind the caption (Noun Pop). */
+  /** Preview-only: oversized word drawn behind the caption (Noun Pop, Word Layers). */
   previewKeyword?: string;
-  /** Preview-only: one oversized word per spoken word (Word Layers). */
-  previewKeywords?: string[];
   accent: string;
   description: string;
   tags: string[];
@@ -214,9 +212,9 @@ const templates: Template[] = [
     category: "Social",
     label: "NEW",
     preview: "ویڈیو اپلوڈ کرو",
-    previewKeywords: ["VIDEO", "UPLOAD", "KARO"],
+    previewKeyword: "VIDEO",
     accent: "#F0C010",
-    description: "Steady Nastaliq Urdu line over changing Roman Urdu words.",
+    description: "Nastaliq Urdu line over one oversized noun of the sentence.",
     tags: ["Urdu", "Nastaliq", "Roman"],
     style: {
       fontFamily: "Noto Nastaliq Urdu",
@@ -228,8 +226,8 @@ const templates: Template[] = [
       primaryColor: "#FFFFFF",
       emphasisColor: captionTemplateConfig.word_layers.keyword_color,
       activeTransition: "None",
-      wordsPerPage: 4,
-      wordsPerLine: 4,
+      wordsPerPage: 6,
+      wordsPerLine: 6,
       wordLayout: "uniform",
       positionY: 50,
       backgroundOpacity: 0,
@@ -1226,12 +1224,27 @@ const PREVIEW_CLIPS = [
   "drive2",
 ];
 
-const clipByTemplateId = new Map(
-  templates.map((template, index) => [
-    template.id,
-    PREVIEW_CLIPS[index % PREVIEW_CLIPS.length],
+/**
+ * Templates with their own preview clip. Upload <name>.mp4 and <name>.jpg to the
+ * same clips folder (R2) as the shared clips.
+ */
+const OWN_PREVIEW_CLIPS: Record<string, string> = {
+  word_layers: "word-layers",
+};
+
+/** Clip URL without extension. Shared clips rotate over the remaining templates. */
+const clipUrlByTemplateId = new Map<string, string>([
+  ...templates
+    .filter((template) => !OWN_PREVIEW_CLIPS[template.id])
+    .map((template, index): [string, string] => [
+      template.id,
+      `${CLIP_BASE_URL}/${PREVIEW_CLIPS[index % PREVIEW_CLIPS.length]}`,
+    ]),
+  ...Object.entries(OWN_PREVIEW_CLIPS).map(([id, name]): [string, string] => [
+    id,
+    `${CLIP_BASE_URL}/${name}`,
   ]),
-);
+]);
 
 const layoutNames: Record<WordLayout, string> = {
   uniform: "Uniform",
@@ -1557,7 +1570,8 @@ function TemplatePreview({ template }: { template: Template }) {
   const style = resolveStyle(template);
   const layout: WordLayout = style.wordLayout ?? "uniform";
   const transition = style.activeTransition ?? "None";
-  const clip = clipByTemplateId.get(template.id) ?? PREVIEW_CLIPS[0];
+  const clipUrl =
+    clipUrlByTemplateId.get(template.id) ?? `${CLIP_BASE_URL}/${PREVIEW_CLIPS[0]}`;
 
   // Which caption line is showing right now.
   const words = template.preview.split(/\s+/);
@@ -1573,8 +1587,8 @@ function TemplatePreview({ template }: { template: Template }) {
   const line = lines[lineIndex];
   const lineAge = now - lineIndex * wordsPerLine * WORD_SECONDS;
 
-  const keyword = template.previewKeywords?.[spokenIndex] ?? template.previewKeyword;
-  const isLayered = Boolean(template.previewKeywords);
+  const keyword = template.previewKeyword;
+  const isLayered = template.id === "word_layers";
   const hasKeyword = Boolean(keyword);
   const basePx = hasKeyword
     ? 27
@@ -1615,8 +1629,8 @@ function TemplatePreview({ template }: { template: Template }) {
     >
       <video
         ref={videoRef}
-        src={`${CLIP_BASE_URL}/${clip}.mp4?v=${CLIP_VERSION}`}
-        poster={`${CLIP_BASE_URL}/${clip}.jpg?v=${CLIP_VERSION}`}
+        src={`${clipUrl}.mp4?v=${CLIP_VERSION}`}
+        poster={`${clipUrl}.jpg?v=${CLIP_VERSION}`}
         muted
         loop
         playsInline

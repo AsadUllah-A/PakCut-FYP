@@ -41,7 +41,6 @@ from app.services.motion_entrance import (
 from app.services.noun_pop_layout import NOUN_POP_CONFIG, wrap_and_fit_caption
 from app.services.word_layers_layout import (
     WORD_LAYERS_CONFIG,
-    keyword_timeline,
     urdu_timeline,
 )
 
@@ -1145,7 +1144,7 @@ def _word_layers_events(
     video_height: int,
     font_dirs: Sequence[Path],
 ) -> list[str]:
-    """Word Layers: a steady Urdu line over the Roman word being spoken."""
+    """Word Layers: the Urdu line over one oversized noun of the caption."""
     config = WORD_LAYERS_CONFIG
     scale = style.text_size / float(config["default_text_size"])
     max_width = video_width * float(config["max_width_ratio"])
@@ -1174,12 +1173,8 @@ def _word_layers_events(
 
     events: list[str] = []
     opacity_tag = f"\\1a&H{round(255 * (1 - float(config['keyword_opacity']))):02X}&"
-    for keyword in keyword_timeline(
-        segment.roman_text, word_starts, segment.start, segment.end
-    ):
-        if keyword.end - keyword.start <= _TIMING_EPSILON:
-            continue
-        text = keyword.text.upper()
+    if segment.emphasis and not segment.emphasis_removed:
+        text = segment.emphasis.strip().upper()
         is_arabic = any(
             "ARABIC" in unicodedata.name(char, "") for char in text if char.isalpha()
         )
@@ -1203,8 +1198,8 @@ def _word_layers_events(
                 float(config["keyword_baseline_em"]),
                 keyword_x,
                 keyword_y,
-                keyword.start,
-                keyword.end,
+                segment.start,
+                segment.end,
                 _ass_color(style.emphasis_color),
                 video_width,
                 video_height,

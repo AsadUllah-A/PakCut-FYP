@@ -2,7 +2,7 @@
 
 import type { MouseEvent } from "react";
 import templateConfig from "../../../../shared/caption_templates.json";
-import { activeTextIndex, keywordTimeline, urduTimeline } from "./wordLayers";
+import { activeTextIndex, urduTimeline } from "./wordLayers";
 
 const CONFIG = templateConfig.word_layers;
 
@@ -10,6 +10,8 @@ type Point = { x: number; y: number };
 
 type WordLayersPreviewProps = {
   caption: Parameters<typeof urduTimeline>[0] & { id: string };
+  /** The caption's noun, or null when it has none or the user removed it. */
+  noun: string | null;
   currentTime: number;
   wordsPerPage: number;
   frame: { width: number; height: number };
@@ -45,6 +47,7 @@ function measureWidth(text: string, family: string, fontSize: number): number {
  */
 export default function WordLayersPreview({
   caption,
+  noun,
   currentTime,
   wordsPerPage,
   frame,
@@ -61,9 +64,8 @@ export default function WordLayersPreview({
   onDragGroup,
   onDragKeyword,
 }: WordLayersPreviewProps) {
-  const keywords = keywordTimeline(caption);
   const pages = urduTimeline(caption, wordsPerPage);
-  const keyword = keywords[activeTextIndex(keywords, currentTime)]?.text.toUpperCase();
+  const keyword = noun?.trim().toUpperCase();
   const pageIndex = activeTextIndex(pages, currentTime);
   const urdu = pages[pageIndex]?.text;
   const maxWidth = frame.width * CONFIG.max_width_ratio;

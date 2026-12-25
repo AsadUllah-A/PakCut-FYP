@@ -14,8 +14,10 @@ import TemplatesTab, { TemplateStyle } from "@/components/caption-editor/Templat
 import { silverChromeTextStyle } from "@/components/caption-editor/captionTextEffects";
 import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components/caption-editor/TransitionsTab";
 import MotionTab from "@/components/caption-editor/MotionTab";
+import UrduKeyboard, { KeyboardIcon } from "@/components/caption-editor/UrduKeyboard";
+import { URDU_KEYBOARD_ATTRIBUTE } from "@/components/caption-editor/urduKeyboardLayout";
 import WordLayersPreview from "@/components/caption-editor/WordLayersPreview";
-import { hasExactWordTiming, keywordTimeline, urduTimeline } from "@/components/caption-editor/wordLayers";
+import { urduTimeline } from "@/components/caption-editor/wordLayers";
 import CaptionTimeline from "@/components/caption-editor/CaptionTimeline";
 import {
   buildSegmentSnapshot,
@@ -777,6 +779,7 @@ function CaptionEditorContent() {
   >("Text");
   const [showCaptionTools, setShowCaptionTools] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showUrduKeyboard, setShowUrduKeyboard] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   const [wordsPerPage, setWordsPerPage] = useState(6);
@@ -1589,8 +1592,7 @@ function CaptionEditorContent() {
       points.push(caption.start, caption.end);
       for (const word of caption.words) points.push(word.start, word.end);
       if (isWordLayers) {
-        // Estimated word times (Roman / Urdu count differs) are boundaries of their own.
-        for (const item of keywordTimeline(caption)) points.push(item.start);
+        // Urdu line changes can be estimated times, so they are boundaries of their own.
         for (const item of urduTimeline(caption, wordsPerPage)) points.push(item.start);
       }
     }
@@ -2361,7 +2363,7 @@ function CaptionEditorContent() {
   };
 
   const updateActiveNounPopCaption = (
-    updates: { urduText: string } | { romanText: string } | { emphasis: string | null }
+    updates: { urduText: string } | { emphasis: string | null }
   ) => {
     if (!activeCaption) return;
     if ("urduText" in updates) {
@@ -2373,17 +2375,6 @@ function CaptionEditorContent() {
                 urduText: updates.urduText,
                 enrichedFrom: caption.text,
               }
-            : caption
-        )
-      );
-      return;
-    }
-
-    if ("romanText" in updates) {
-      setCaptions((previous) =>
-        previous.map((caption) =>
-          caption.id === activeCaption.id
-            ? { ...caption, romanText: updates.romanText }
             : caption
         )
       );
@@ -2831,6 +2822,27 @@ function CaptionEditorContent() {
               </div>
             )}
           </div>
+          <button
+            type="button"
+            {...{ [URDU_KEYBOARD_ATTRIBUTE]: "" }}
+            // Keeps the cursor in the word being edited while the keyboard opens or closes.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              setShowUrduKeyboard((open) => !open);
+            }}
+            aria-pressed={showUrduKeyboard}
+            aria-label="Urdu keyboard"
+            title="Urdu keyboard"
+            className="sk-round h-[26px] w-[26px]"
+            style={
+              showUrduKeyboard
+                ? { background: "linear-gradient(#7df0a6, #22b35a)", color: "#04220f" }
+                : undefined
+            }
+          >
+            <KeyboardIcon />
+          </button>
         </div>
 
         <div className="flex items-center gap-4">
@@ -2912,6 +2924,8 @@ function CaptionEditorContent() {
           />
         )}
       </header>
+
+      {showUrduKeyboard && <UrduKeyboard onClose={() => setShowUrduKeyboard(false)} />}
 
       {/* 2. MAIN WORKSPACE */}
       <div className="flex-1 min-h-0 flex gap-1.5">
@@ -3077,6 +3091,7 @@ function CaptionEditorContent() {
                 {previewFontsReady && customFontsReady && isWordLayers && activeCaption && (
                   <WordLayersPreview
                     caption={activeCaption}
+                    noun={activeCaption.emphasisRemoved ? null : activeCaption.emphasis ?? null}
                     currentTime={currentTime}
                     wordsPerPage={wordsPerPage}
                     frame={videoDimensions}
@@ -3581,6 +3596,7 @@ function CaptionEditorContent() {
                           Urdu caption
                           <textarea
                             dir="rtl"
+                            data-urdu-input=""
                             value={activeCaption.urduText ?? ""}
                             onChange={(event) =>
                               updateActiveNounPopCaption({ urduText: event.target.value })
@@ -3588,52 +3604,27 @@ function CaptionEditorContent() {
                             className="sk-field mt-1 min-h-20 w-full p-2 text-sm"
                           />
                         </label>
-                        {isWordLayers && (
-                          <>
-                            <label className="sk-label block text-[11px]">
-                              Roman words (background)
-                              <textarea
-                                dir="ltr"
-                                value={activeCaption.romanText ?? ""}
-                                onChange={(event) =>
-                                  updateActiveNounPopCaption({ romanText: event.target.value })
-                                }
-                                className="sk-field mt-1 min-h-16 w-full p-2 text-sm"
-                              />
-                            </label>
-                            {!hasExactWordTiming(activeCaption) && (
-                              <p className="text-[11px] text-amber-200">
-                                Word counts differ from the spoken words, so word timing is
-                                estimated for this caption.
-                              </p>
-                            )}
-                          </>
-                        )}
-                        {!isWordLayers && (
-                          <>
-                            <label className="sk-label block text-[11px]">
-                              Emphasis word
-                              <input
-                                dir="auto"
-                                value={activeCaption.emphasis ?? ""}
-                                onChange={(event) =>
-                                  updateActiveNounPopCaption({
-                                    emphasis: event.target.value.trim() || null,
-                                  })
-                                }
-                                className="sk-field mt-1 w-full px-2 py-1.5 text-sm"
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              disabled={!activeCaption.emphasis && activeCaption.emphasisRemoved}
-                              onClick={() => updateActiveNounPopCaption({ emphasis: null })}
-                              className="sk-btn px-2.5 py-1 text-[11px]"
-                            >
-                              Remove emphasis
-                            </button>
-                          </>
-                        )}
+                        <label className="sk-label block text-[11px]">
+                          {isWordLayers ? "Background noun" : "Emphasis word"}
+                          <input
+                            dir="auto"
+                            value={activeCaption.emphasis ?? ""}
+                            onChange={(event) =>
+                              updateActiveNounPopCaption({
+                                emphasis: event.target.value.trim() || null,
+                              })
+                            }
+                            className="sk-field mt-1 w-full px-2 py-1.5 text-sm"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!activeCaption.emphasis && activeCaption.emphasisRemoved}
+                          onClick={() => updateActiveNounPopCaption({ emphasis: null })}
+                          className="sk-btn px-2.5 py-1 text-[11px]"
+                        >
+                          {isWordLayers ? "Remove noun" : "Remove emphasis"}
+                        </button>
                       </div>
                     )}
                   </section>
