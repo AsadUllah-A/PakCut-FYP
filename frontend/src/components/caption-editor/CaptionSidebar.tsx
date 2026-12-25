@@ -7,6 +7,7 @@ import {
   chunkCaptionWordsIntoLines,
   wordsPerLineForLines,
 } from "./captionLayout";
+import { URDU_KEYBOARD_ATTRIBUTE } from "./urduKeyboardLayout";
 
 type WordStyle = {
   fontFamily?: string;
@@ -119,6 +120,7 @@ const WordToken = memo(function WordToken({
       <span className="inline-flex max-w-full flex-col align-top">
         <input
           ref={editorRef}
+          data-urdu-input=""
           dir="auto"
           value={draftText}
           maxLength={200}
@@ -279,7 +281,12 @@ export default function CaptionSidebar({
   useEffect(() => {
     if (!popover) return;
     const handleOutsidePointerDown = (event: PointerEvent) => {
-      if (!popoverRef.current?.contains(event.target as Node)) {
+      const target = event.target as Element;
+      // The on-screen Urdu keyboard types into this popover, so it does not count as outside.
+      if (
+        !popoverRef.current?.contains(target) &&
+        !target.closest(`[${URDU_KEYBOARD_ATTRIBUTE}]`)
+      ) {
         setPopover(null);
       }
     };
@@ -696,6 +703,8 @@ export default function CaptionSidebar({
                 Add words {popover.mode === "insert-before" ? "before" : "after"} “{selectedPopoverWord.text}”
                 <input
                   type="text"
+                  dir="auto"
+                  data-urdu-input=""
                   autoFocus
                   maxLength={200}
                   value={draftInsertText}

@@ -1,6 +1,6 @@
 /**
- * Timing rules of the Word Layers template: one Urdu line stays on screen while the matching
- * Roman Urdu words change behind it.
+ * Timing rules of the Word Layers template: one noun per caption stays behind the Urdu line
+ * for the whole caption. Long Urdu captions are split into lines.
  *
  * The export applies the same rules in backend/app/services/word_layers_layout.py. Keep both
  * in sync with backend/tests/fixtures/word_layers_golden.json.
@@ -11,7 +11,6 @@ export type TimedText = { text: string; start: number; end: number };
 type TimedCaption = {
   start: number;
   end: number;
-  romanText?: string | null;
   urduText?: string | null;
   words: ReadonlyArray<{ start: number }>;
 };
@@ -20,13 +19,6 @@ const splitWords = (text: string | null | undefined) =>
   (text ?? "").split(/\s+/u).filter(Boolean);
 
 const textLength = (text: string) => Array.from(text).length;
-
-/** Punctuation around a word is not drawn in the oversized layer: "karo!" -> "karo". */
-export function romanKeywords(romanText: string | null | undefined): string[] {
-  return splitWords(romanText)
-    .map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
-    .filter(Boolean);
-}
 
 /** Real word timestamps when the counts match, otherwise time shared by word length. */
 function tokenStarts(tokens: string[], caption: TimedCaption): number[] {
@@ -53,12 +45,6 @@ const untilNext = (texts: string[], starts: number[], end: number): TimedText[] 
     end: starts[index + 1] ?? end,
   }));
 
-/** Roman words, each visible until the next one replaces it. */
-export function keywordTimeline(caption: TimedCaption): TimedText[] {
-  const tokens = romanKeywords(caption.romanText);
-  return untilNext(tokens, tokenStarts(tokens, caption), caption.end);
-}
-
 /** Urdu lines of at most `wordsPerPage` words, without gaps between them. */
 export function urduTimeline(caption: TimedCaption, wordsPerPage: number): TimedText[] {
   const tokens = splitWords(caption.urduText);
@@ -79,13 +65,4 @@ export function activeTextIndex(timeline: readonly TimedText[], time: number): n
     if (time >= timeline[index].start) return index;
   }
   return timeline.length > 0 ? 0 : -1;
-}
-
-/** Whether Roman and Urdu words can both use the real spoken timestamps. */
-export function hasExactWordTiming(caption: TimedCaption): boolean {
-  const count = caption.words.length;
-  return (
-    romanKeywords(caption.romanText).length === count &&
-    splitWords(caption.urduText).length === count
-  );
 }
