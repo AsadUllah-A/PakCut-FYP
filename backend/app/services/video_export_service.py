@@ -21,10 +21,13 @@ from app.schemas.video import (
     ExportSettings,
 )
 from app.services.font_metrics import (
+    cell_centre_ratio,
     cell_height_ratio,
     font_face_names,
+    libass_centre_shift_px,
     libass_font_size,
     resolve_font_face,
+    shaped_text_width_px,
     supports_urdu,
 )
 from app.services.motion_entrance import (
@@ -36,6 +39,11 @@ from app.services.motion_entrance import (
     scale_rotation_tags,
 )
 from app.services.noun_pop_layout import NOUN_POP_CONFIG, wrap_and_fit_caption
+from app.services.word_layers_layout import (
+    WORD_LAYERS_CONFIG,
+    keyword_timeline,
+    urdu_timeline,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1071,6 +1079,205 @@ def _noun_pop_emphasis_event(
     )
 
 
+def _word_layers_line(
+    text: str,
+    family: str,
+    font_px: float,
+    baseline_em: float,
+    x_percent: float,
+    y_percent: float,
+    start: float,
+    end: float,
+    color: str,
+    video_width: int,
+    video_height: int,
+    font_dirs: Sequence[Path],
+    *,
+    layer: int,
+    text_prefix: str = "",
+    style_update: dict | None = None,
+    transition: str | None = None,
+    shadow: bool = False,
+    x_offset: float = 0.0,
+) -> list[str]:
+    """One centred line whose baseline sits ``baseline_em`` below the given point."""
+    line_style = CaptionExportStyle(
+        font_family=family,
+        font_weight=400,
+        text_size=font_px / layout_scale(video_height),
+        text_align="center",
+        outline_width=0,
+        background_opacity=0,
+    ).model_copy(update=style_update or {})
+    try:
+        centre_em = cell_centre_ratio(family, bold=False, font_dirs=font_dirs)
+    except FileNotFoundError as exc:
+        raise VideoExportError(str(exc)) from exc
+    y_offset = (baseline_em - centre_em) * font_px
+
+    def event(shadow_only: bool) -> str:
+        return _dialogue(
+            start,
+            end,
+            text_prefix + text,
+            line_style,
+            color,
+            video_width,
+            video_height,
+            position_x=x_percent,
+            position_y=y_percent,
+            transition=transition,
+            is_entry_frame=transition is not None,
+            shadow_only=shadow_only,
+            font_dirs=font_dirs,
+            y_offset=y_offset,
+            x_offset_pixels=x_offset,
+            layer=layer,
+        )
+
+    return [event(True), event(False)] if shadow else [event(False)]
+
+
+def _word_layers_events(
+    segment: ExportCaptionSegment,
+    style: CaptionExportStyle,
+    video_width: int,
+    video_height: int,
+    font_dirs: Sequence[Path],
+) -> list[str]:
+    """Word Layers: a steady Urdu line over the Roman word being spoken."""
+    config = WORD_LAYERS_CONFIG
+    scale = style.text_size / float(config["default_text_size"])
+    max_width = video_width * float(config["max_width_ratio"])
+    word_starts = sorted(word.start for word in segment.words)
+
+    urdu_x = segment.noun_position_x
+    if urdu_x is None:
+        urdu_x = float(config["urdu_position_x_percent"])
+    urdu_y = segment.noun_position_y
+    if urdu_y is None:
+        urdu_y = float(config["urdu_position_y_percent"])
+    keyword_x = segment.emphasis_position_x
+    if keyword_x is None:
+        keyword_x = (
+            urdu_x
+            + float(config["keyword_position_x_percent"])
+            - float(config["urdu_position_x_percent"])
+        )
+    keyword_y = segment.emphasis_position_y
+    if keyword_y is None:
+        keyword_y = (
+            urdu_y
+            + float(config["keyword_position_y_percent"])
+            - float(config["urdu_position_y_percent"])
+        )
+
+    events: list[str] = []
+    opacity_tag = f"\\1a&H{round(255 * (1 - float(config['keyword_opacity']))):02X}&"
+    for keyword in keyword_timeline(
+        segment.roman_text, word_starts, segment.start, segment.end
+    ):
+        if keyword.end - keyword.start <= _TIMING_EPSILON:
+            continue
+        text = keyword.text.upper()
+        is_arabic = any(
+            "ARABIC" in unicodedata.name(char, "") for char in text if char.isalpha()
+        )
+        family = str(config["urdu_font_family" if is_arabic else "keyword_font_family"])
+        font_px = video_height * float(config["keyword_font_size_height_ratio"]) * scale
+        width = shaped_text_width_px(
+            text,
+            family,
+            font_px,
+            direction="rtl" if is_arabic else "ltr",
+            script="Arab" if is_arabic else "Latn",
+            language="ur" if is_arabic else "en",
+            font_dirs=font_dirs,
+        )
+        squeeze = min(1.0, max_width / width) if width > 0 else 1.0
+        events.extend(
+            _word_layers_line(
+                _ass_text(text),
+                family,
+                font_px,
+                float(config["keyword_baseline_em"]),
+                keyword_x,
+                keyword_y,
+                keyword.start,
+                keyword.end,
+                _ass_color(style.emphasis_color),
+                video_width,
+                video_height,
+                font_dirs,
+                layer=0,
+                text_prefix=f"{{{opacity_tag}\\fscx{squeeze * 100:.2f}}}",
+            )
+        )
+
+    urdu_family = str(config["urdu_font_family"])
+    for page in urdu_timeline(
+        segment.urdu_text,
+        word_starts,
+        segment.start,
+        segment.end,
+        style.words_per_page,
+    ):
+        if page.end - page.start <= _TIMING_EPSILON:
+            continue
+        font_px = video_height * float(config["urdu_font_size_height_ratio"]) * scale
+        width = shaped_text_width_px(
+            page.text,
+            urdu_family,
+            font_px,
+            direction="rtl",
+            script="Arab",
+            language="ur",
+            font_dirs=font_dirs,
+        )
+        if width > max_width:
+            font_px *= max_width / width
+        outline = (
+            style.outline_width * layout_scale(video_height)
+            if style.outline_width > 0
+            else font_px * float(config["urdu_outline_width_height_ratio"])
+        )
+        events.extend(
+            _word_layers_line(
+                _direction_mark(True) + _ass_text(page.text),
+                urdu_family,
+                font_px,
+                float(config["urdu_baseline_em"]),
+                urdu_x,
+                urdu_y,
+                page.start,
+                page.end,
+                _ass_color(style.primary_color),
+                video_width,
+                video_height,
+                font_dirs,
+                layer=1,
+                style_update={
+                    "outline_color": style.outline_color,
+                    "outline_width": outline,
+                    "shadow_color": style.shadow_color,
+                    "shadow_blur": style.shadow_blur,
+                },
+                transition=style.active_transition,
+                shadow=style.text_shadow,
+                x_offset=-libass_centre_shift_px(
+                    page.text,
+                    urdu_family,
+                    font_px,
+                    direction="rtl",
+                    script="Arab",
+                    language="ur",
+                    font_dirs=font_dirs,
+                ),
+            )
+        )
+    return events
+
+
 def build_ass(
     captions: Iterable[ExportCaptionSegment],
     style: CaptionExportStyle,
@@ -1128,6 +1335,18 @@ def build_ass(
     for segment in ordered_captions:
         if not math.isfinite(segment.start) or not math.isfinite(segment.end) or segment.end <= segment.start:
             raise VideoExportError("Caption timing is invalid")
+
+        if template_id == "word_layers":
+            if not segment.urdu_text or segment.enriched_from != segment.text:
+                raise VideoExportError(
+                    "Word Layers captions must be fully enriched for their current text."
+                )
+            lines.extend(
+                _word_layers_events(
+                    segment, style, video_width, video_height, resolved_font_dirs
+                )
+            )
+            continue
 
         is_noun_pop = template_id == "noun_pop"
         if is_noun_pop and (

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { silverChromeTextStyle } from "@/components/caption-editor/captionTextEffects";
-import nounPopConfig from "../../../../shared/caption_templates.json";
+import captionTemplateConfig from "../../../../shared/caption_templates.json";
 
 export type TemplateStyle = {
   fontFamily: string;
@@ -49,6 +49,8 @@ type Template = {
   preview: string;
   /** Preview-only: oversized word drawn behind the caption (Noun Pop). */
   previewKeyword?: string;
+  /** Preview-only: one oversized word per spoken word (Word Layers). */
+  previewKeywords?: string[];
   accent: string;
   description: string;
   tags: string[];
@@ -190,7 +192,7 @@ const templates: Template[] = [
     style: {
       fontFamily: "Noto Nastaliq Urdu",
       fontWeight: 400,
-      textSize: nounPopConfig.noun_pop.default_text_size,
+      textSize: captionTemplateConfig.noun_pop.default_text_size,
       lineHeight: 1.5,
       textAlign: "center",
       textCase: "none",
@@ -204,6 +206,37 @@ const templates: Template[] = [
       outlineColor: "#000000",
       outlineWidth: 0,
       textShadow: false,
+    },
+  },
+  {
+    id: "word_layers",
+    name: "Word Layers",
+    category: "Social",
+    label: "NEW",
+    preview: "ویڈیو اپلوڈ کرو",
+    previewKeywords: ["VIDEO", "UPLOAD", "KARO"],
+    accent: "#F0C010",
+    description: "Steady Nastaliq Urdu line over changing Roman Urdu words.",
+    tags: ["Urdu", "Nastaliq", "Roman"],
+    style: {
+      fontFamily: "Noto Nastaliq Urdu",
+      fontWeight: 400,
+      textSize: captionTemplateConfig.word_layers.default_text_size,
+      lineHeight: 1.5,
+      textAlign: "center",
+      textCase: "none",
+      primaryColor: "#FFFFFF",
+      emphasisColor: captionTemplateConfig.word_layers.keyword_color,
+      activeTransition: "None",
+      wordsPerPage: 4,
+      wordsPerLine: 4,
+      wordLayout: "uniform",
+      positionY: 50,
+      backgroundOpacity: 0,
+      outlineColor: "#000000",
+      outlineWidth: 0,
+      textShadow: false,
+      metallicEffect: false,
     },
   },
   {
@@ -1540,7 +1573,9 @@ function TemplatePreview({ template }: { template: Template }) {
   const line = lines[lineIndex];
   const lineAge = now - lineIndex * wordsPerLine * WORD_SECONDS;
 
-  const hasKeyword = Boolean(template.previewKeyword);
+  const keyword = template.previewKeywords?.[spokenIndex] ?? template.previewKeyword;
+  const isLayered = Boolean(template.previewKeywords);
+  const hasKeyword = Boolean(keyword);
   const basePx = hasKeyword
     ? 27
     : Math.min(Math.max((style.textSize ?? 60) * 0.325, 18), 28);
@@ -1548,7 +1583,7 @@ function TemplatePreview({ template }: { template: Template }) {
   const boxOpacity = style.backgroundOpacity ?? 0;
   const hasBox = boxOpacity > 0;
   const textEffects = getTextEffects(
-    hasKeyword ? { ...style, outlineWidth: 3 } : style,
+    hasKeyword && !isLayered ? { ...style, outlineWidth: 3 } : style,
   );
   const isRtl = /[\u0600-\u06FF]/.test(template.preview);
 
@@ -1604,16 +1639,17 @@ function TemplatePreview({ template }: { template: Template }) {
           className="relative flex max-w-full flex-wrap items-center"
           style={captionStyle}
         >
-          {template.previewKeyword && (
+          {keyword && (
             <span
               className="absolute left-1/2 top-[58%] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap leading-none"
               style={{
-                fontFamily: "Anton, sans-serif",
+                fontFamily: isLayered ? '"Bebas Neue", sans-serif' : "Anton, sans-serif",
+                opacity: isLayered ? captionTemplateConfig.word_layers.keyword_opacity : 1,
                 fontSize: cq(70),
                 color: style.emphasisColor,
               }}
             >
-              {template.previewKeyword}
+              {keyword}
             </span>
           )}
 

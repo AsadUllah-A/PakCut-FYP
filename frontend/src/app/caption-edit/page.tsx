@@ -14,6 +14,8 @@ import TemplatesTab, { TemplateStyle } from "@/components/caption-editor/Templat
 import { silverChromeTextStyle } from "@/components/caption-editor/captionTextEffects";
 import TransitionsTab, { TRANSITION_CONFIGS, TransitionType } from "@/components/caption-editor/TransitionsTab";
 import MotionTab from "@/components/caption-editor/MotionTab";
+import WordLayersPreview from "@/components/caption-editor/WordLayersPreview";
+import { hasExactWordTiming, keywordTimeline, urduTimeline } from "@/components/caption-editor/wordLayers";
 import CaptionTimeline from "@/components/caption-editor/CaptionTimeline";
 import {
   buildSegmentSnapshot,
@@ -70,9 +72,24 @@ import {
   playMotionEntrance,
   resolveMotionEntrance,
 } from "@/components/caption-editor/captionMotionAnimations";
-import nounPopConfig from "../../../../shared/caption_templates.json";
+import captionTemplateConfig from "../../../../shared/caption_templates.json";
 
-const NOUN_POP_TEMPLATE = nounPopConfig.noun_pop;
+const NOUN_POP_TEMPLATE = captionTemplateConfig.noun_pop;
+const WORD_LAYERS_TEMPLATE = captionTemplateConfig.word_layers;
+
+/** Templates that draw Roman Urdu and Urdu together and therefore need enriched captions. */
+const ENRICHED_TEMPLATES: Record<string, { name: string; x: number; y: number }> = {
+  noun_pop: {
+    name: "Noun Pop",
+    x: NOUN_POP_TEMPLATE.urdu_position_x_percent,
+    y: NOUN_POP_TEMPLATE.urdu_position_y_percent,
+  },
+  word_layers: {
+    name: "Word Layers",
+    x: WORD_LAYERS_TEMPLATE.urdu_position_x_percent,
+    y: WORD_LAYERS_TEMPLATE.urdu_position_y_percent,
+  },
+};
 
 type WordStyle = {
   fontFamily?: string;
@@ -649,8 +666,16 @@ function CaptionEditorContent() {
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [templateBusy, setTemplateBusy] = useState(false);
   const selectedTemplateId = templateStatus?.template_id ?? null;
-  const nounPopReady =
-    selectedTemplateId !== "noun_pop" ||
+  const enrichedTemplate = selectedTemplateId
+    ? ENRICHED_TEMPLATES[selectedTemplateId] ?? null
+    : null;
+  const isWordLayers = selectedTemplateId === "word_layers";
+  const enrichedDefaultPosition = {
+    x: enrichedTemplate?.x ?? NOUN_POP_TEMPLATE.urdu_position_x_percent,
+    y: enrichedTemplate?.y ?? NOUN_POP_TEMPLATE.urdu_position_y_percent,
+  };
+  const enrichmentReady =
+    !enrichedTemplate ||
     (templateStatus?.status === "completed" &&
       captions.every(
         (caption) =>
@@ -725,13 +750,13 @@ function CaptionEditorContent() {
     enabled: segmentsSyncEnabled,
     snapshot: segmentSnapshot,
     onSaved: async () => {
-      if (!videoId || selectedTemplateId !== "noun_pop") return;
+      if (!videoId || !enrichedTemplate) return;
       try {
         const status = await apiFetch<CaptionTemplateStatus>(
           `/api/videos/${videoId}/caption-template`,
           {
             method: "PUT",
-            body: JSON.stringify({ template_id: "noun_pop" }),
+            body: JSON.stringify({ template_id: selectedTemplateId }),
           }
         );
         setTemplateStatus(status);
@@ -838,7 +863,11 @@ function CaptionEditorContent() {
           timer = setTimeout(() => void refreshTemplate(), 2000);
           return;
         }
-        if (status.status === "completed" && status.template_id === "noun_pop") {
+        if (
+          status.status === "completed" &&
+          status.template_id &&
+          ENRICHED_TEMPLATES[status.template_id]
+        ) {
           const captionsResult = await apiFetch<CaptionJobResponse>(
             `/api/videos/${videoId}/captions`
           );
@@ -1559,9 +1588,14 @@ function CaptionEditorContent() {
     for (const caption of captions) {
       points.push(caption.start, caption.end);
       for (const word of caption.words) points.push(word.start, word.end);
+      if (isWordLayers) {
+        // Estimated word times (Roman / Urdu count differs) are boundaries of their own.
+        for (const item of keywordTimeline(caption)) points.push(item.start);
+        for (const item of urduTimeline(caption, wordsPerPage)) points.push(item.start);
+      }
     }
     return points.sort((a, b) => a - b);
-  }, [captions]);
+  }, [captions, isWordLayers, wordsPerPage]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -1695,11 +1729,8 @@ function CaptionEditorContent() {
           videoDimensions.height
         );
         const groupPosition =
-          selectedTemplateId === "noun_pop"
-            ? activeCaption?.nounPosition ?? {
-                x: nounPopConfig.noun_pop.urdu_position_x_percent,
-                y: nounPopConfig.noun_pop.urdu_position_y_percent,
-              }
+          enrichedTemplate
+            ? activeCaption?.nounPosition ?? enrichedDefaultPosition
             : activeCaption?.position ?? captionPosition;
         const anchor = percentToFramePx(
           groupPosition.x,
@@ -1728,6 +1759,21 @@ function CaptionEditorContent() {
         dragOffsetRef.current = {
           x: pointer.x - placement.x,
           y: pointer.y - placement.y,
+        };
+      }
+    } else if (target === "emphasis" && isWordLayers && videoDimensions) {
+      const frameRect = frameRef.current?.getBoundingClientRect() ?? videoFrame;
+      if (frameRect?.width && frameRect.height) {
+        const pointer = screenToVideoPx(
+          e.clientX,
+          e.clientY,
+          frameRect,
+          videoDimensions.width,
+          videoDimensions.height
+        );
+        dragOffsetRef.current = {
+          x: pointer.x - nounPopKeywordPositionPx.x,
+          y: pointer.y - nounPopKeywordPositionPx.y,
         };
       }
     } else if (selectedTemplateId === "noun_pop" && videoDimensions) {
@@ -1822,11 +1868,8 @@ function CaptionEditorContent() {
         y: ((rawPosition.y - dragOffsetRef.current.y) / videoDimensions.height) * 100,
       };
       const currentPosition =
-        selectedTemplateId === "noun_pop"
-          ? activeCaption.nounPosition ?? {
-              x: nounPopConfig.noun_pop.urdu_position_x_percent,
-              y: nounPopConfig.noun_pop.urdu_position_y_percent,
-            }
+        enrichedTemplate
+          ? activeCaption.nounPosition ?? enrichedDefaultPosition
           : activeCaption.position ?? captionPosition;
       const currentAnchor = percentToFramePx(
         currentPosition.x,
@@ -1891,11 +1934,8 @@ function CaptionEditorContent() {
             ),
           };
         }
-        if (selectedTemplateId === "noun_pop") {
-          const previous = caption.nounPosition ?? {
-            x: nounPopConfig.noun_pop.urdu_position_x_percent,
-            y: nounPopConfig.noun_pop.urdu_position_y_percent,
-          };
+        if (enrichedTemplate) {
+          const previous = caption.nounPosition ?? enrichedDefaultPosition;
           const deltaX = x - previous.x;
           const deltaY = y - previous.y;
           return {
@@ -2013,11 +2053,11 @@ function CaptionEditorContent() {
       setExportState({ status: "error", progress: 0, error: "Add or load captions before exporting." });
       return;
     }
-    if (!nounPopReady) {
+    if (!enrichmentReady) {
       setExportState({
         status: "error",
         progress: 0,
-        error: "Noun Pop enrichment is incomplete. Retry enrichment before exporting.",
+        error: `${enrichedTemplate?.name ?? "Caption"} enrichment is incomplete. Retry enrichment before exporting.`,
       });
       return;
     }
@@ -2041,7 +2081,8 @@ function CaptionEditorContent() {
         string,
         MotionPlacement & { width: number; height: number }
       >();
-      for (const caption of captions) {
+      // Word Layers draws whole lines by their own rules, so it has no per-word placements.
+      for (const caption of isWordLayers ? [] : captions) {
         const alignedUrdu =
           selectedTemplateId === "noun_pop" &&
           caption.enrichedFrom === caption.text
@@ -2061,11 +2102,8 @@ function CaptionEditorContent() {
               ? "ltr"
               : captionDirection;
         const anchorPosition =
-          selectedTemplateId === "noun_pop"
-            ? caption.nounPosition ?? {
-                x: nounPopConfig.noun_pop.urdu_position_x_percent,
-                y: nounPopConfig.noun_pop.urdu_position_y_percent,
-              }
+          enrichedTemplate
+            ? caption.nounPosition ?? enrichedDefaultPosition
             : caption.position ?? captionPosition;
         const anchor = percentToFramePx(
           anchorPosition.x,
@@ -2164,7 +2202,7 @@ function CaptionEditorContent() {
               start: caption.start,
               end: caption.end,
               text: caption.text,
-              roman_text: caption.romanText,
+              roman_text: caption.romanText?.trim() || null,
               urdu_text: caption.urduText,
               emphasis: caption.emphasis,
               enriched_from: caption.enrichedFrom,
@@ -2175,9 +2213,9 @@ function CaptionEditorContent() {
               position_x: caption.position?.x ?? captionPosition.x,
               position_y: caption.position?.y ?? captionPosition.y,
               noun_position_x:
-                caption.nounPosition?.x ?? nounPopConfig.noun_pop.urdu_position_x_percent,
+                caption.nounPosition?.x ?? enrichedDefaultPosition.x,
               noun_position_y:
-                caption.nounPosition?.y ?? nounPopConfig.noun_pop.urdu_position_y_percent,
+                caption.nounPosition?.y ?? enrichedDefaultPosition.y,
               emphasis_position_x: caption.emphasisPosition?.x,
               emphasis_position_y: caption.emphasisPosition?.y,
               words: caption.words.map((word) => ({
@@ -2204,7 +2242,7 @@ function CaptionEditorContent() {
             })),
             style: {
               caption_direction:
-                selectedTemplateId === "noun_pop" ? "auto" : captionDirection,
+                enrichedTemplate ? "auto" : captionDirection,
               font_family: fontFamily,
               font_weight: fontWeight,
               text_size: textSize,
@@ -2283,8 +2321,10 @@ function CaptionEditorContent() {
     if (style.borderRadius !== undefined) setBorderRadius(style.borderRadius);
     if (style.textShadow !== undefined) setTextShadow(style.textShadow);
     if (style.metallicEffect !== undefined) setMetallicEffect(style.metallicEffect);
+    const nextWordsPerPage = style.wordsPerPage ?? wordsPerPage;
+    if (style.wordsPerPage !== undefined) setWordsPerPage(style.wordsPerPage);
     if (style.wordsPerLine !== undefined) {
-      setLinesPerScreen(linesForWordsPerLine(wordsPerPage, style.wordsPerLine));
+      setLinesPerScreen(linesForWordsPerLine(nextWordsPerPage, style.wordsPerLine));
     }
     if (style.wordLayout) setWordLayout(style.wordLayout);
     if (style.positionY !== undefined) {
@@ -2316,12 +2356,12 @@ function CaptionEditorContent() {
     }
   };
 
-  const handleNounPopRetry = () => {
-    void handleTemplateSelection("noun_pop");
+  const handleEnrichmentRetry = () => {
+    void handleTemplateSelection(selectedTemplateId);
   };
 
   const updateActiveNounPopCaption = (
-    updates: { urduText: string } | { emphasis: string | null }
+    updates: { urduText: string } | { romanText: string } | { emphasis: string | null }
   ) => {
     if (!activeCaption) return;
     if ("urduText" in updates) {
@@ -2333,6 +2373,17 @@ function CaptionEditorContent() {
                 urduText: updates.urduText,
                 enrichedFrom: caption.text,
               }
+            : caption
+        )
+      );
+      return;
+    }
+
+    if ("romanText" in updates) {
+      setCaptions((previous) =>
+        previous.map((caption) =>
+          caption.id === activeCaption.id
+            ? { ...caption, romanText: updates.romanText }
             : caption
         )
       );
@@ -2367,18 +2418,16 @@ function CaptionEditorContent() {
   };
 
   const effectiveFontFamily = selectedFont?.family_name || fontFamily;
-  const nounPopTemplate = nounPopConfig.noun_pop;
+  const nounPopTemplate = NOUN_POP_TEMPLATE;
+  const layeredTemplate = isWordLayers ? WORD_LAYERS_TEMPLATE : NOUN_POP_TEMPLATE;
   const isNounPop = selectedTemplateId === "noun_pop";
   const nounPopScale = textSize / nounPopTemplate.default_text_size;
   const nounPopUrduFontSize = videoDimensions
     ? videoDimensions.height * nounPopTemplate.urdu_font_size_height_ratio * nounPopScale
     : textSize;
-  const nounPopGroupPosition = activeCaption?.nounPosition ?? {
-    x: nounPopTemplate.urdu_position_x_percent,
-    y: nounPopTemplate.urdu_position_y_percent,
-  };
+  const nounPopGroupPosition = activeCaption?.nounPosition ?? enrichedDefaultPosition;
 
-  const groupDisplayPosition = isNounPop
+  const groupDisplayPosition = enrichedTemplate
     ? nounPopGroupPosition
     : activeCaption?.position ?? captionPosition;
   const groupPositionPx = videoDimensions
@@ -2396,14 +2445,14 @@ function CaptionEditorContent() {
         clampPercent(
           activeCaption?.emphasisPosition?.x ??
             nounPopGroupPosition.x +
-              nounPopTemplate.keyword_position_x_percent -
-              nounPopTemplate.urdu_position_x_percent
+              layeredTemplate.keyword_position_x_percent -
+              layeredTemplate.urdu_position_x_percent
         ),
         clampPercent(
           activeCaption?.emphasisPosition?.y ??
             nounPopGroupPosition.y +
-              nounPopTemplate.keyword_position_y_percent -
-              nounPopTemplate.urdu_position_y_percent
+              layeredTemplate.keyword_position_y_percent -
+              layeredTemplate.urdu_position_y_percent
         ),
         videoDimensions.width,
         videoDimensions.height
@@ -2509,6 +2558,10 @@ function CaptionEditorContent() {
         }
       });
     }
+    if (selectedTemplateId === "word_layers") {
+      add(WORD_LAYERS_TEMPLATE.keyword_font_family, WORD_LAYERS_TEMPLATE.keyword_font_weight, false);
+      add(WORD_LAYERS_TEMPLATE.urdu_font_family, WORD_LAYERS_TEMPLATE.urdu_font_weight, false);
+    }
     return Array.from(required.values());
   }, [
     captions,
@@ -2612,6 +2665,7 @@ function CaptionEditorContent() {
   const currentChunkWords = currentDisplayState?.visibleWords ?? EMPTY_WORD_ITEMS;
   const currentMotionLayout: MotionPreviewState = (() => {
     if (
+      isWordLayers ||
       !videoDimensions ||
       currentChunkWords.length === 0 ||
       !previewFontsReady ||
@@ -2806,8 +2860,7 @@ function CaptionEditorContent() {
             }}
             disabled={
               exportState.status !== "processing" &&
-              selectedTemplateId === "noun_pop" &&
-              !nounPopReady
+              !enrichmentReady
             }
             className="sk-btn sk-btn-on h-[30px] px-4 text-[13px] font-bold"
           >
@@ -2833,7 +2886,7 @@ function CaptionEditorContent() {
         </div>
         {isExportDialogOpen && (
           <ExportVideoDialog
-            disabled={selectedTemplateId === "noun_pop" && !nounPopReady}
+            disabled={!enrichmentReady}
             status={exportState.status}
             stage={exportState.stage ?? "preparing"}
             progress={exportState.progress}
@@ -3020,6 +3073,26 @@ function CaptionEditorContent() {
                   >
                     {nounPopEmphasis.toLocaleUpperCase()}
                   </div>
+                )}
+                {previewFontsReady && customFontsReady && isWordLayers && activeCaption && (
+                  <WordLayersPreview
+                    caption={activeCaption}
+                    currentTime={currentTime}
+                    wordsPerPage={wordsPerPage}
+                    frame={videoDimensions}
+                    urduPosition={groupPositionPx}
+                    keywordPosition={nounPopKeywordPositionPx}
+                    scale={textSize / WORD_LAYERS_TEMPLATE.default_text_size}
+                    urduColor={primaryColor}
+                    keywordColor={emphasisColor}
+                    outlineColor={outlineColor}
+                    outlineWidth={outlineWidth * frameScale}
+                    shadow={textShadow ? { color: shadowColor, blur: shadowBlur } : null}
+                    transitionClass={previewTransitionClass(activeTransition)}
+                    keywordDraggable={positionMode === "word"}
+                    onDragGroup={(event) => handleDragStart(event)}
+                    onDragKeyword={(event) => handleDragStart(event, undefined, "emphasis")}
+                  />
                 )}
                 {/* MAIN CAPTION GROUP OVERLAY */}
                 {previewFontsReady &&
@@ -3472,9 +3545,11 @@ function CaptionEditorContent() {
                     Saving caption template…
                   </p>
                 )}
-                {selectedTemplateId === "noun_pop" && (
+                {enrichedTemplate && (
                   <section className="sk-card cursor-default space-y-3 p-3">
-                    <h3 className="text-xs font-semibold text-white">Noun Pop enrichment</h3>
+                    <h3 className="text-xs font-semibold text-white">
+                      {enrichedTemplate.name} enrichment
+                    </h3>
                     {templateStatus?.status === "queued" || templateStatus?.status === "processing" ? (
                       <p role="status" className="text-xs text-gray-300">
                         Preparing Urdu captions…
@@ -3485,7 +3560,7 @@ function CaptionEditorContent() {
                         <p>{templateError}</p>
                         <button
                           type="button"
-                          onClick={handleNounPopRetry}
+                          onClick={handleEnrichmentRetry}
                           disabled={templateBusy}
                           className="sk-btn sk-btn-danger px-2.5 py-1"
                         >
@@ -3494,7 +3569,7 @@ function CaptionEditorContent() {
                       </div>
                     )}
                     {templateStatus?.status === "completed" &&
-                      !nounPopReady &&
+                      !enrichmentReady &&
                       !templateError && (
                         <p role="status" className="text-xs text-amber-200">
                           Some captions need enrichment before export. Their timed words remain visible in preview.
@@ -3513,27 +3588,52 @@ function CaptionEditorContent() {
                             className="sk-field mt-1 min-h-20 w-full p-2 text-sm"
                           />
                         </label>
-                        <label className="sk-label block text-[11px]">
-                          Emphasis word
-                          <input
-                            dir="auto"
-                            value={activeCaption.emphasis ?? ""}
-                            onChange={(event) =>
-                              updateActiveNounPopCaption({
-                                emphasis: event.target.value.trim() || null,
-                              })
-                            }
-                            className="sk-field mt-1 w-full px-2 py-1.5 text-sm"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          disabled={!activeCaption.emphasis && activeCaption.emphasisRemoved}
-                          onClick={() => updateActiveNounPopCaption({ emphasis: null })}
-                          className="sk-btn px-2.5 py-1 text-[11px]"
-                        >
-                          Remove emphasis
-                        </button>
+                        {isWordLayers && (
+                          <>
+                            <label className="sk-label block text-[11px]">
+                              Roman words (background)
+                              <textarea
+                                dir="ltr"
+                                value={activeCaption.romanText ?? ""}
+                                onChange={(event) =>
+                                  updateActiveNounPopCaption({ romanText: event.target.value })
+                                }
+                                className="sk-field mt-1 min-h-16 w-full p-2 text-sm"
+                              />
+                            </label>
+                            {!hasExactWordTiming(activeCaption) && (
+                              <p className="text-[11px] text-amber-200">
+                                Word counts differ from the spoken words, so word timing is
+                                estimated for this caption.
+                              </p>
+                            )}
+                          </>
+                        )}
+                        {!isWordLayers && (
+                          <>
+                            <label className="sk-label block text-[11px]">
+                              Emphasis word
+                              <input
+                                dir="auto"
+                                value={activeCaption.emphasis ?? ""}
+                                onChange={(event) =>
+                                  updateActiveNounPopCaption({
+                                    emphasis: event.target.value.trim() || null,
+                                  })
+                                }
+                                className="sk-field mt-1 w-full px-2 py-1.5 text-sm"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={!activeCaption.emphasis && activeCaption.emphasisRemoved}
+                              onClick={() => updateActiveNounPopCaption({ emphasis: null })}
+                              className="sk-btn px-2.5 py-1 text-[11px]"
+                            >
+                              Remove emphasis
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </section>

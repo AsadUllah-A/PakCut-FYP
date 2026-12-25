@@ -1,0 +1,41 @@
+{
+  "_comment": "Shared by backend/tests/test_caption_word_layers.py and frontend wordLayers.test.mjs.",
+  "cases": [
+    {
+      "name": "equal counts use the word timestamps without gaps",
+      "roman": "Video upload karo!",
+      "urdu": "ویڈیو اپلوڈ کرو",
+      "word_starts": [1.1, 1.6, 2.4],
+      "start": 1.0, "end": 3.0, "words_per_page": 4,
+      "keywords": [["Video", 1.0, 1.6], ["upload", 1.6, 2.4], ["karo", 2.4, 3.0]],
+      "pages": [["ویڈیو اپلوڈ کرو", 1.0, 3.0]]
+    },
+    {
+      "name": "different counts share the caption time by word length",
+      "roman": "ab cdef gh",
+      "urdu": "اب کیا",
+      "word_starts": [0.0, 1.0],
+      "start": 0.0, "end": 4.0, "words_per_page": 4,
+      "keywords": [["ab", 0.0, 1.0], ["cdef", 1.0, 3.0], ["gh", 3.0, 4.0]],
+      "pages": [["اب کیا", 0.0, 4.0]]
+    },
+    {
+      "name": "long captions are split into pages",
+      "roman": "a b c d e",
+      "urdu": "ا ب پ ت ٹ",
+      "word_starts": [0.0, 0.5, 1.0, 1.5, 2.0],
+      "start": 0.0, "end": 2.5, "words_per_page": 4,
+      "keywords": [["a", 0.0, 0.5], ["b", 0.5, 1.0], ["c", 1.0, 1.5], ["d", 1.5, 2.0], ["e", 2.0, 2.5]],
+      "pages": [["ا ب پ ت", 0.0, 2.0], ["ٹ", 2.0, 2.5]]
+    },
+    {
+      "name": "no roman text and no timed words still shows the urdu line",
+      "roman": null,
+      "urdu": "اب بب",
+      "word_starts": [],
+      "start": 2.0, "end": 4.0, "words_per_page": 1,
+      "keywords": [],
+      "pages": [["اب", 2.0, 3.0], ["بب", 3.0, 4.0]]
+    }
+  ]
+}

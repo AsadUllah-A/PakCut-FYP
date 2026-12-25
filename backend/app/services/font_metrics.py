@@ -28,6 +28,7 @@ _FONT_SUFFIXES = frozenset({".ttf", ".otf", ".ttc", ".otc"})
 _COLLECTION_SUFFIXES = frozenset({".ttc", ".otc"})
 _MEASUREMENT_FONT_FILES = {
     "Anton": "Anton.ttf",
+    "Bebas Neue": "BebasNeue.ttf",
     "Noto Nastaliq Urdu": "NotoNastaliqUrdu.ttf",
 }
 # name table IDs: 1 = family, 4 = full name, 16 = typographic family
@@ -172,6 +173,24 @@ def supports_urdu(family: str, *, bold: bool, font_dirs: Iterable[Path] = ()) ->
     return _file_supports_urdu(face.path, face.path.stat().st_mtime_ns)
 
 
+def cell_centre_ratio(family: str, *, bold: bool, font_dirs: Iterable[Path] = ()) -> float:
+    """Height of the libass line centre above the baseline, in em.
+
+    libass centres a line on the usWinAscent / usWinDescent cell, browsers may use other
+    font metrics. Placing text by its baseline keeps both renderers identical.
+    """
+    face = resolve_font_face(family, bold=bold, font_dirs=font_dirs)
+    if face is None:
+        raise FileNotFoundError(f"Required caption font is unavailable: {family}")
+    with TTFont(str(face.path), lazy=True, fontNumber=0) as font:
+        units_per_em = font["head"].unitsPerEm
+        os2 = font["OS/2"] if "OS/2" in font else None
+        if os2 is not None and (os2.usWinAscent + os2.usWinDescent) > 0:
+            return (os2.usWinAscent - os2.usWinDescent) / 2 / units_per_em
+        hhea = font["hhea"]
+        return (hhea.ascent + hhea.descent) / 2 / units_per_em
+
+
 def cell_height_ratio(family: str, *, bold: bool, font_dirs: Iterable[Path] = ()) -> float | None:
     """(winAscent + winDescent) / unitsPerEm of the face libass is expected to use."""
     face = resolve_font_face(family, bold=bold, font_dirs=font_dirs)
@@ -194,19 +213,16 @@ def _measurement_font(font_path: Path) -> tuple[hb.Font, int]:
     return font, face.upem
 
 
-def shaped_text_width_px(
+def _shape(
     text: str,
     family: str,
-    font_size_px: float,
     *,
     direction: str,
     script: str,
     language: str,
-    font_dirs: Iterable[Path] = (),
-) -> float:
-    """Measure shaped text at CSS-equivalent pixels with the bundled font file."""
-    if not text:
-        return 0.0
+    font_dirs: Iterable[Path],
+) -> tuple[list, int]:
+    """Shape text with the bundled font; returns (glyph info, position) pairs and the em size."""
     filename = _MEASUREMENT_FONT_FILES.get(family)
     if filename is None:
         raise ValueError(f"No shaped text measurement font is configured for {family!r}")
@@ -224,5 +240,59 @@ def shaped_text_width_px(
     buffer.script = script
     buffer.language = language
     hb.shape(font, buffer)
-    advance = abs(sum(position.x_advance for position in buffer.glyph_positions))
+    return list(zip(buffer.glyph_infos, buffer.glyph_positions)), units_per_em
+
+
+def libass_centre_shift_px(
+    text: str,
+    family: str,
+    font_size_px: float,
+    *,
+    direction: str,
+    script: str,
+    language: str,
+    font_dirs: Iterable[Path] = (),
+) -> float:
+    """How far libass draws a centred line away from its true centre, in px.
+
+    libass measures each letter from its first glyph. Nastaliq stores dots as separate,
+    offset glyphs that come first, so the measured box - and the centred line - shifts.
+    Subtract this value from the x position to centre the line like a browser does.
+    """
+    glyphs, units_per_em = _shape(
+        text, family, direction=direction, script=script, language=language, font_dirs=font_dirs
+    )
+    if not glyphs:
+        return 0.0
+    first_x: dict[int, float] = {}
+    advances: dict[int, float] = {}
+    cursor = 0.0
+    for info, position in glyphs:
+        first_x.setdefault(info.cluster, cursor + position.x_offset)
+        advances[info.cluster] = advances.get(info.cluster, 0.0) + position.x_advance
+        cursor += position.x_advance
+    box_centre = (
+        min(first_x.values())
+        + max(first_x[cluster] + advances[cluster] for cluster in first_x)
+    ) / 2
+    return (cursor / 2 - box_centre) * font_size_px / units_per_em
+
+
+def shaped_text_width_px(
+    text: str,
+    family: str,
+    font_size_px: float,
+    *,
+    direction: str,
+    script: str,
+    language: str,
+    font_dirs: Iterable[Path] = (),
+) -> float:
+    """Measure shaped text at CSS-equivalent pixels with the bundled font file."""
+    if not text:
+        return 0.0
+    glyphs, units_per_em = _shape(
+        text, family, direction=direction, script=script, language=language, font_dirs=font_dirs
+    )
+    advance = abs(sum(position.x_advance for _, position in glyphs))
     return advance * font_size_px / units_per_em

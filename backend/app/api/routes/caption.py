@@ -6,7 +6,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_current_user
-from app.core.caption_templates import CAPTION_TEMPLATE_IDS
+from app.core.caption_templates import (
+    CAPTION_TEMPLATE_IDS,
+    ENRICHED_CAPTION_TEMPLATE_NAMES,
+)
 from app.core.config import get_settings
 from app.schemas.caption import (
     CaptionEnrichmentJobResponse,
@@ -475,13 +478,16 @@ async def select_caption_template(
         raise HTTPException(status_code=422, detail="Unknown caption template.")
 
     _owned_template_video(video_id, user_id)
-    if payload.template_id == "noun_pop":
+    if payload.template_id in ENRICHED_CAPTION_TEMPLATE_NAMES:
         caption_repository = CaptionJobRepository(supabase)
         caption_job = caption_repository.latest(video_id, user_id)
         if not caption_job or caption_job.get("status") != "completed":
             raise HTTPException(
                 status_code=409,
-                detail="Captions must finish processing before Noun Pop can be applied.",
+                detail=(
+                    "Captions must finish processing before "
+                    f"{ENRICHED_CAPTION_TEMPLATE_NAMES[payload.template_id]} can be applied."
+                ),
             )
 
     updated = (
@@ -498,7 +504,7 @@ async def select_caption_template(
             detail="Video not found or unauthorized.",
         )
     selected_template_id = updated.data[0].get("template_id")
-    if selected_template_id != "noun_pop":
+    if selected_template_id not in ENRICHED_CAPTION_TEMPLATE_NAMES:
         return _template_job_response(video_id, selected_template_id)
 
     caption_repository = CaptionJobRepository(supabase)
@@ -556,7 +562,11 @@ async def get_caption_template_status(
         return _template_job_response(video_id, video.get("template_id"), job)
 
     job = repository.latest(video_id, user_id)
-    if video.get("template_id") == "noun_pop" and job and job.get("status") == "completed":
+    if (
+        video.get("template_id") in ENRICHED_CAPTION_TEMPLATE_NAMES
+        and job
+        and job.get("status") == "completed"
+    ):
         caption_repository = CaptionJobRepository(supabase)
         caption_job = caption_repository.latest(video_id, user_id)
         if caption_job and caption_job.get("status") == "completed":
